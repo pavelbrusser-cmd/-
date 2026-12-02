@@ -19,7 +19,7 @@ from .contact_birthdays_source import collect_contact_birthdays
 from .google_auth import GoogleCredentials, google_enabled
 from .icloud import Credentials
 from .mailru import MailRuCredentials
-from .local_state import advance_snapshot, read_snapshot, write_snapshot, write_private
+from .local_state import read_and_advance_snapshot, write_snapshot, write_private
 from .optimization import MOSCOW, analyze, local, render
 from .optimization_store import OptimizationError, store
 from .optimization_selection import select_week
@@ -54,8 +54,7 @@ def _collect(directory, journal, *, clock):
             accounts["google"] = GoogleCredentials.from_environment().expected_email
         resources = to_calendar_resources(synchronized.resources, account_emails=accounts)
         snapshot_path = Path(directory) / "optimization" / "calendar-state.json"
-        old = read_snapshot(snapshot_path)
-        snapshot = advance_snapshot(resources, old)
+        old, snapshot = read_and_advance_snapshot(snapshot_path, resources)
         events, changes, dates = [], [], []
         first = started.date() + timedelta(days=1)
         for day, selection in select_week(resources, first, previous_resources=snapshot.previous,

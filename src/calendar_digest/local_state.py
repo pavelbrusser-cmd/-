@@ -171,7 +171,10 @@ def _advance_series_history(resources, old, cache):
 
 def advance_snapshot(resources: list[CalendarResource], old: Snapshot) -> Snapshot:
     """Retain the last different start across repeated reads of an unchanged event."""
-    cache = {}
+    return _advance_snapshot(resources, old, {})
+
+
+def _advance_snapshot(resources, old, cache):
     latest = _index(old.current, cache)
     remembered = _index(old.previous, cache)
     current = _index(resources, cache)
@@ -252,6 +255,21 @@ def _stream_snapshot(stream) -> Snapshot:
 
 
 def read_snapshot(path: Path) -> Snapshot:
+    return _read_snapshot(path, {})
+
+
+def read_and_advance_snapshot(path: Path, resources: list[CalendarResource]) -> tuple[Snapshot, Snapshot]:
+    """Validate and advance with one call-local cache of compact raw-data metadata.
+
+    Unchanged ICS is parsed once across both operations; changed data has a
+    distinct cache key and receives all validation. No cache survives the call.
+    """
+    cache = {}
+    old = _read_snapshot(path, cache)
+    return old, _advance_snapshot(resources, old, cache)
+
+
+def _read_snapshot(path, cache):
     if not path.exists():
         return Snapshot(current=[], previous=[])
     try:
@@ -261,7 +279,6 @@ def read_snapshot(path: Path) -> Snapshot:
             raise ValueError("oversized snapshot")
         with path.open("rb") as stream:
             state = _stream_snapshot(stream)
-        cache = {}
         _index(state.current, cache)
         _index(state.previous, cache)
         _index(state.series_previous, cache)
