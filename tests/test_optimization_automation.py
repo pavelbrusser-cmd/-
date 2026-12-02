@@ -316,6 +316,9 @@ class SchedulerTests(unittest.TestCase):
 
     def test_timeout_reserves_fallback_window_and_no_catchup(self):
         now = datetime(2026,12,2,19,19,tzinfo=MOSCOW)
+        self.assertEqual(scheduler.job_timeout(now.replace(hour=18, minute=40)), 1200)
+        self.assertEqual(scheduler.job_timeout(now.replace(hour=19, minute=0)), 1200)
+        self.assertEqual(scheduler.job_timeout(now.replace(hour=19, minute=10)), 600)
         self.assertEqual(scheduler.job_timeout(now), 60)
         self.assertEqual(scheduler.job_timeout(now.replace(minute=20)), 600)
         self.assertEqual(scheduler.job_timeout(now.replace(minute=30)), 0)
