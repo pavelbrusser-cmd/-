@@ -247,7 +247,7 @@ def render(report, *, forward_url=None):
                   "Наличие окна не доказывает достаточность времени для задания с неизвестной трудоёмкостью."])
     body = "\n".join(lines)
     if forward_url:
-        body += "\n\nОтправить на pab@gazprombank.ru (после просмотра): " + forward_url
+        body += "\n\nОтправить по почте (адрес вводится после открытия): " + forward_url
     html = email_html(report, forward_url=forward_url)
     if not report["complete"]:
         push = "Анализ расписания неполный. Свободное время не подтверждено. Подробности — в письме."
@@ -321,7 +321,7 @@ def email_html(report, *, forward_url=None):
     if forward_url:
         parts.append('<p style="margin:26px 0 12px"><a href="' + escape(forward_url, quote=True)
                      + '" style="display:inline-block;background:' + purple + ';color:white;text-decoration:none;'
-                     'padding:14px 18px;border-radius:8px">Отправить на pab@gazprombank.ru</a></p>'
+                     'padding:14px 18px;border-radius:8px">Отправить по почте</a></p>'
                      '<p style="font-size:13px;color:#62596c">Откроется просмотр отчёта перед отправкой с вашего адреса Яндекса.</p>')
     parts.append('</td></tr></table></td></tr></table></body></html>')
     return ''.join(parts)

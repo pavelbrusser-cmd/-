@@ -93,10 +93,10 @@ class Store:
             raise OptimizationError("Ссылка рекомендаций недоступна.")
         return dict(key=row[0], digest=row[1], expires_at=row[2])
 
-    def prepare_forward(self, key):
+    def prepare_forward(self, key, channel="forward"):
         with self.db:
             self.db.execute("UPDATE reports SET frozen=1 WHERE report_key=?", (key,))
-            self.db.execute("INSERT OR IGNORE INTO receipts VALUES (?, 'forward', 'pending', 0, NULL)", (key,))
+            self.db.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?, 'pending', 0, NULL)", (key, channel))
 
 
 @contextmanager

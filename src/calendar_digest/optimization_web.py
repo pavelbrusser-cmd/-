@@ -11,27 +11,28 @@ from flask import redirect, render_template_string, request, session
 
 from .calendar_operation_lock import CalendarBusy
 from .optimization import render
-from .optimization_forward import RECIPIENT, forward, read_link, settings
+from .optimization_forward import forward, read_link, settings, normalize_recipient, receipt_channel
 from .optimization_store import OptimizationError, store
 from .smtp_delivery import SMTPDeliveryError
 
 TEMPLATE = '''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Отправить рекомендации</title>
-<style>body{background:#f5f2f8;color:#292333;font:16px/1.5 system-ui;margin:0}main{max-width:760px;margin:24px auto;padding:24px;background:white;border-top:6px solid #653b92}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}button{background:#653b92;color:white;border:0;border-radius:8px;padding:14px;font:inherit;cursor:pointer}input{font:inherit;padding:12px;max-width:90%}button:focus-visible,input:focus-visible{outline:3px solid #dfaa00;outline-offset:3px}.note{padding:16px;background:#eee7f5}label{display:block;margin:12px 0}</style></head>
+<style>body{background:#f5f2f8;color:#292333;font:16px/1.5 system-ui;margin:0}main{max-width:760px;margin:24px auto;padding:24px;background:white;border-top:6px solid #653b92}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}button{background:#653b92;color:white;border:0;border-radius:8px;padding:14px;font:inherit;cursor:pointer}input{font:inherit;padding:12px;max-width:90%}input[type=email]{display:block;box-sizing:border-box;width:100%;max-width:100%;margin-top:6px}button:focus-visible,input:focus-visible{outline:3px solid #dfaa00;outline-offset:3px}.note{padding:16px;background:#eee7f5}label{display:block;margin:12px 0}</style></head>
 <body><main><h1>Отправить рекомендации</h1>{% if message %}<p class="note" role="status">{{ message }}</p>{% endif %}
 {% if login %}<p>Войдите с существующим паролем сервиса календаря.</p><form method="post">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="operation" value="login">
 <label>Пароль сервиса <input type="password" name="password" autocomplete="current-password" maxlength="256" required></label>
 <button type="submit">Войти</button></form>{% endif %}
-{% if body %}<p>От: <strong>{{ sender }}</strong><br>Кому: <strong>{{ recipient }}</strong></p>
-<p>Будет отправлен сохранённый отчёт ниже. Календари не изменяются.</p><pre>{{ body }}</pre>
-{% if can_send %}<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+{% if body %}<p>От: <strong>{{ sender }}</strong></p>
+<p>Введите email получателя. Будет отправлен сохранённый отчёт ниже.</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="operation" value="forward"><input type="hidden" name="sender" value="{{ sender }}">
-<button type="submit">Отправить на {{ recipient }}</button></form>{% endif %}{% endif %}
+<label>Кому <input type="email" name="recipient" placeholder="Введите email получателя" autocomplete="off" maxlength="254" required></label>
+<button type="submit">Отправить</button></form><pre>{{ body }}</pre>{% endif %}
 </main></body></html>'''
 
 MESSAGES = {
-    "accepted": "Почтовый сервер Яндекса принял письмо. Повторная отправка этого отчёта заблокирована.",
+    "accepted": "Почтовый сервер Яндекса принял письмо. Повторная отправка этого отчёта этому получателю заблокирована.",
     "uncertain": "Результат отправки неизвестен. Письмо могло быть принято; повтор заблокирован.",
     "submitting": "Отправка началась. Не повторяйте её до проверки результата.",
     "sending": "Подключение к почтовому серверу началось. Обновите страницу для проверки результата.",
@@ -44,7 +45,7 @@ def register_optimization(app, *, attempts, attempts_lock, password_digest):
     def page(status=200, **values):
         if "csrf" not in session:
             session["csrf"] = secrets.token_urlsafe(32)
-        return render_template_string(TEMPLATE, csrf=session["csrf"], recipient=RECIPIENT, **values), status
+        return render_template_string(TEMPLATE, csrf=session["csrf"], **values), status
 
     @app.route("/recommendations/<token>", methods=["GET", "POST"])
     def recommendation_forward(token):
@@ -75,19 +76,29 @@ def register_optimization(app, *, attempts, attempts_lock, password_digest):
             with store(Path(app.config["STATE_DIR"])) as journal:
                 link, saved = read_link(journal, token, now=clock(), secret=app.config["SECRET_KEY"])
                 account = settings()
+                body, _, _ = render(saved["report"])
                 # The namespace lock excludes any live sender. Recover only
                 # interrupted receipts; opening the page never dispatches mail.
                 journal.recover(link["key"])
                 if request.method == "POST":
                     if request.form.get("operation") != "forward":
                         return page(400, message="Неизвестное действие формы.")
-                    forward(journal, token, clock=clock, secret=app.config["SECRET_KEY"],
-                            expected_sender=request.form.get("sender", ""))
+                    try:
+                        recipient = normalize_recipient(request.form.get("recipient", ""))
+                        state = forward(journal, token, clock=clock, secret=app.config["SECRET_KEY"],
+                                        expected_sender=request.form.get("sender", ""), recipient=recipient)
+                    except OptimizationError as error:
+                        return page(400, body=body, sender=account.username, message=str(error))
+                    session["optimization_feedback"] = dict(key=link["key"], recipient=recipient, state=state)
                     return redirect(request.path, code=303)
-                receipt = journal.receipts(link["key"]).get("forward", {"state": "pending"})
-                body, _, _ = render(saved["report"])
-                return page(body=body, sender=account.username, message=MESSAGES.get(receipt["state"]),
-                            can_send=receipt["state"] in {"pending", "retry"})
+                feedback = session.get("optimization_feedback", {})
+                message = None
+                if feedback.get("key") == link["key"]:
+                    recipient = feedback["recipient"]
+                    receipt = journal.receipts(link["key"]).get(receipt_channel(recipient), {})
+                    state = receipt.get("state", feedback.get("state"))
+                    message = "Получатель: " + recipient + ". " + MESSAGES.get(state, "")
+                return page(body=body, sender=account.username, message=message)
         except CalendarBusy:
             return page(409, message="Отчёт сейчас обрабатывается. Повторите открытие страницы немного позже.")
         except (OptimizationError, SMTPDeliveryError) as error:

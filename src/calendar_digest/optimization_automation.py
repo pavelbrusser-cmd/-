@@ -119,7 +119,7 @@ def preview(directory, *, clock=now_utc):
         root = Path(directory) / "optimization"
         body, html, push = render(report, forward_url=forward_url)
         if forward_url:
-            push += "\n\nКнопка: Отправить на pab@gazprombank.ru\n" + forward_url
+            push += "\n\nКнопка: Отправить по почте\n" + forward_url
         paths = {"text": root / f"{key}.txt", "html": root / f"{key}.html",
                  "push": root / f"{key}-push.txt", "json": root / f"{key}.json"}
         for kind, content in (("text", body), ("html", html), ("push", push), ("json", encoded(report))):
