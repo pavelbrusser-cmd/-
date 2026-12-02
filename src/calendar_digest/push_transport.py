@@ -103,9 +103,14 @@ def _encrypt_field(value: str, key: bytes) -> str:
     return base64.b64encode(authenticated + mac).decode("ascii")
 
 
-def _payload(settings: PushoverSettings, *, title: str, message: str, url: str | None) -> bytes:
+def _payload(settings: PushoverSettings, *, title: str, message: str, url: str | None,
+             url_title: str | None = None) -> bytes:
     _text(title, limit=250)
     _text(message, limit=1024, multiline=True)
+    if url_title is not None:
+        _text(url_title, limit=100)
+        if url is None:
+            raise PushError("Название кнопки требует HTTPS-ссылку.")
     if url is not None:
         _text(url, limit=512)
         try:
@@ -124,6 +129,8 @@ def _payload(settings: PushoverSettings, *, title: str, message: str, url: str |
                   "message": _encrypt_field(message, key)}
         if url is not None:
             values["url"] = _encrypt_field(url, key)
+        if url_title is not None:
+            values["url_title"] = _encrypt_field(url_title, key)
         return urlencode(values).encode("ascii")
     except PushError:
         raise
@@ -226,14 +233,15 @@ def probe_pushover(settings: PushoverSettings) -> dict:
 
 
 def send_notification(settings: PushoverSettings, *, title: str, message: str,
-                      url: str | None = None, before_send: Callable[[], None]) -> dict:
+                      url: str | None = None, url_title: str | None = None,
+                      before_send: Callable[[], None]) -> dict:
     """Send one encrypted notification after the caller's durable checkpoint.
 
     Pushover falls back to all devices when a supplied device becomes invalid.
     Validation reduces that risk but cannot eliminate a concurrent device change;
     settings must contain a personal User Key, never a delivery-group key.
     """
-    body = _payload(settings, title=title, message=message, url=url)
+    body = _payload(settings, title=title, message=message, url=url, url_title=url_title)
     connection = _connect()
     try:
         _validate_device(connection, settings)

@@ -63,7 +63,9 @@ def notification_text(reminder: dict) -> tuple[str, str]:
         if reminder["rule"] in {"h1", "h3"} and reminder_was_deferred(
                 reminder["event_start"], reminder["rule"], reminder["notify_at"]):
             reason = "перенесено на 07:00 МСК"
-        title = f"{labels[reminder['category']]} · {reason}"
+        from .push_style import notification_title
+
+        title = notification_title(reminder['category'], f"{labels[reminder['category']]} · {reason}")
         if reminder["all_day"]:
             event_time = date.fromisoformat(reminder["event_start"]).strftime("%d.%m.%Y") + " · весь день"
         else:

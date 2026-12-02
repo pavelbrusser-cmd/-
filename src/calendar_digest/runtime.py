@@ -55,6 +55,14 @@ def service_port(environment: Mapping[str, str] | None = None) -> int:
     return port
 
 
+def optimization_enabled(environment: Mapping[str, str] | None = None) -> bool:
+    environment = os.environ if environment is None else environment
+    value = environment.get("OPTIMIZATION_ENABLED", "false")
+    if value not in {"true", "false"}:
+        raise RuntimeConfigurationError("OPTIMIZATION_ENABLED должен быть true или false.")
+    return value == "true"
+
+
 def validate_smtp_settings():
     # MailSettings has no network side effects. Its module keeps rendering and
     # calendar imports inside the preparation functions to remain lightweight.
@@ -64,7 +72,8 @@ def validate_smtp_settings():
 
 
 def service_commands(root: Path, *, port: int, enabled: bool,
-                     push_enabled: bool = False, control_email_enabled: bool = False) -> list[list[str]]:
+                     push_enabled: bool = False, control_email_enabled: bool = False,
+                     optimization_enabled: bool = False) -> list[list[str]]:
     commands = [[
         str(root / ".venv/bin/gunicorn"), "calendar_digest.action_web:create_app()",
         "--bind", f"0.0.0.0:{port}", "--workers", "1", "--threads", "4",
@@ -76,6 +85,8 @@ def service_commands(root: Path, *, port: int, enabled: bool,
         commands.append([sys.executable, "-m", "calendar_digest.push_scheduler"])
     if control_email_enabled:
         commands.append([sys.executable, "-m", "calendar_digest.control_email_scheduler"])
+    if optimization_enabled:
+        commands.append([sys.executable, "-m", "calendar_digest.optimization_scheduler"])
     return commands
 
 
@@ -129,6 +140,7 @@ def main() -> int:
         enabled = schedule_enabled()
         push_enabled = push_schedule_enabled()
         control_enabled = control_email_enabled()
+        recommendations_enabled = optimization_enabled()
         port = service_port()
         if enabled:
             validate_smtp_settings()
@@ -153,7 +165,8 @@ def main() -> int:
               else "Почтовые напоминания участникам выключены.", flush=True)
         return supervise(service_commands(root, port=port, enabled=enabled,
                                            push_enabled=push_enabled,
-                                           control_email_enabled=control_enabled), root=root, stop=stop)
+                                           control_email_enabled=control_enabled,
+                                           optimization_enabled=recommendations_enabled), root=root, stop=stop)
     finally:
         for signum, handler in old_handlers.items():
             signal.signal(signum, handler)

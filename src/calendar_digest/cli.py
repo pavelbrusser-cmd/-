@@ -38,6 +38,7 @@ from .control_email_preview import (
 from .control_email_rules import ControlEmailError
 from .control_email_queue import ControlEmailQueueError
 from .control_email_automation import ControlEmailCycleError
+from .optimization_store import OptimizationError
 
 
 def _preview_progress(stage: PreviewStage) -> None:
@@ -58,6 +59,18 @@ def _control_email_progress(stage: ControlEmailPreviewStage) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Подключение календарей для дайджеста")
     commands = parser.add_subparsers(dest="command", required=True)
+    optimization_commands = []
+    for name, help_text in (
+        ("preview-optimization", "Подготовить вечерние рекомендации без отправки"),
+        ("send-optimization-test", "Отправить просмотренный отчёт по двум каналам один раз"),
+        ("optimization-status", "Показать состояние вечерних рекомендаций"),
+        ("optimization-cycle", "Внутренняя команда включённого вечернего расписания"),
+    ):
+        command = commands.add_parser(name, help=help_text)
+        optimization_commands.append(command)
+        if name == "send-optimization-test":
+            command.add_argument("--report-id", required=True)
+            command.add_argument("--acknowledge-preview", action="store_true", required=True)
     commands.add_parser("probe-smtp", help="Проверить вход на почтовый сервер без отправки письма")
     commands.add_parser("probe-push", help="Проверить настройки Pushover без отправки уведомления")
     commands.add_parser("probe-birthdays", help="Проверить чтение дней рождения iCloud Contacts без вывода имён")
@@ -107,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--kind", choices=("daily", "test"), default="daily")
     for command in (preview, render, actions, prepare, submit, test, status,
                     reminder_preview, push_test, push_receipts, push_prepare, push_cycle,
-                    control_preview, control_prepare, control_status, control_cycle):
+                    control_preview, control_prepare, control_status, control_cycle, *optimization_commands):
         command.add_argument("--directory", type=Path,
                              default=Path(os.environ.get("DIGEST_STATE_DIR", ".local")),
                              help="Приватная папка данных (по умолчанию DIGEST_STATE_DIR или .local)")
@@ -121,7 +134,18 @@ def main(argv: list[str] | None = None) -> int:
         logging.getLogger(name).propagate = False
 
     try:
-        if args.command == "probe-smtp":
+        if args.command in {"preview-optimization", "send-optimization-test", "optimization-status", "optimization-cycle"}:
+            from . import optimization_automation as optimization
+            if args.command == "preview-optimization":
+                result = optimization.preview(args.directory)
+            elif args.command == "send-optimization-test":
+                result = optimization.send_test(args.directory, report_id=args.report_id,
+                                                acknowledge_preview=args.acknowledge_preview)
+            elif args.command == "optimization-status":
+                result = optimization.status(args.directory)
+            else:
+                result = optimization.cycle(args.directory)
+        elif args.command == "probe-smtp":
             result = probe_smtp(MailSettings.from_environment())
         elif args.command == "probe-push":
             result = probe_pushover(PushoverSettings.from_environment())
@@ -228,7 +252,8 @@ def main(argv: list[str] | None = None) -> int:
     except (CalendarConnectionError, SelectionError, StateError, PreviewError, StoreError,
             CalendarLockError, DeliveryError, SMTPDeliveryError, RuntimeConfigurationError,
             ReminderPreviewError, PushError, PushDeliveryError, PushCycleError, QueueError,
-            ControlEmailPreviewError, ControlEmailError, ControlEmailQueueError, ControlEmailCycleError) as exc:
+            ControlEmailPreviewError, ControlEmailError, ControlEmailQueueError, ControlEmailCycleError,
+            OptimizationError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     except Exception:
@@ -240,6 +265,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result.get("state") in {"ready", "accepted"} else 1
     if args.command == "send-push-test":
         return 0 if result.get("state") == "accepted" else 1
+    if args.command == "send-optimization-test":
+        receipts = result.get("deliveries", {})
+        return 0 if all(receipts.get(channel, {}).get("state") == "accepted"
+                        for channel in ("email", "push")) else 1
     if args.command in {"push-cycle", "control-email-cycle"}:
         return 1 if result.get("failed") or result.get("uncertain") else 0
     return 0
