@@ -42,6 +42,37 @@ def identities(resources):
 
 
 class SeriesHistoryTests(unittest.TestCase):
+    def test_combined_read_and_advance_preserves_history_and_parses_distinct_data_once(self):
+        original = resource(event())
+        moved = resource(event(start="20261018T120000Z"))
+        edited = resource(event(start="20261018T120000Z", extra="PRIORITY:1"))
+        for current in ([moved], [edited]):
+            with self.subTest(current=current), tempfile.TemporaryDirectory() as root:
+                path = Path(root) / "snapshot.json"
+                write_snapshot(path, advance_snapshot([moved], Snapshot([original], [])))
+                old = read_snapshot(path)
+                expected = advance_snapshot(current, old)
+                distinct = {r.data for r in [*old.current, *old.previous, *old.series_previous, *current]}
+                with patch.object(local_state.Calendar, "from_ical", wraps=Calendar.from_ical) as parse:
+                    loaded, actual = local_state.read_and_advance_snapshot(path, current)
+                self.assertEqual((loaded, actual), (old, expected))
+                self.assertEqual(parse.call_count, len(distinct))
+
+    def test_combined_read_and_advance_validates_changed_data_and_corrupt_history(self):
+        original = resource(event())
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "snapshot.json"
+            self.assertEqual(local_state.read_and_advance_snapshot(path, [original]),
+                             (Snapshot([], []), advance_snapshot([original], Snapshot([], []))))
+            write_snapshot(path, Snapshot([original], []))
+            before = path.read_bytes()
+            with self.assertRaises(StateError):
+                local_state.read_and_advance_snapshot(path, [resource(event().replace("UID:series", "UID:"))])
+            self.assertEqual(path.read_bytes(), before)
+            path.write_text('{"schema_version":2,"current":[]}')
+            with self.assertRaises(StateError):
+                local_state.read_and_advance_snapshot(path, [original])
+
     def test_new_field_has_independent_defaults(self):
         first, second = Snapshot([], []), Snapshot([], [])
         first.series_previous.append(resource(event()))
