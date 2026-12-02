@@ -1,8 +1,13 @@
 """Analysis-only metadata; existing DigestEvent and serialized contracts stay intact."""
 
 from dataclasses import asdict, dataclass
+from datetime import timedelta
 
-from .selection import DigestEvent, _group_resources, _iter_grouped_series, _values
+from .selection import (
+    DigestEvent, SelectionError, SelectionResult, _day_window, _distinct_events,
+    _group_resources, _iter_grouped_series, _previous_masters, _select_series_day,
+    _series_changes, _values,
+)
 
 
 @dataclass(frozen=True)
@@ -14,29 +19,57 @@ class AnalysisEvent(DigestEvent):
 
 
 def metadata(resources):
-    result = {}
-    for key, series in _iter_grouped_series(_group_resources(resources)):
-        components = {}
-        for rid, component in series.components.items():
-            event = component.event
-            values = {}
-            if "PRIORITY" in event:
-                priority = int(event["PRIORITY"])
-                if not 0 <= priority <= 9:
-                    raise ValueError("Некорректная явная важность события.")
-                values["priority"] = priority
-            if "TRANSP" in event:
-                transparency = str(event["TRANSP"]).upper()
-                if transparency not in {"TRANSPARENT", "OPAQUE"}:
-                    raise ValueError("Некорректная занятость события.")
-                values["transparency"] = transparency
-            if "ORGANIZER" in event:
-                values["organizer"] = str(event["ORGANIZER"]).casefold()
-            if "CATEGORIES" in event:
-                values["analysis_categories"] = tuple(str(v) for prop in _values(event, "CATEGORIES") for v in prop.cats)
-            components[rid] = values
-        result[key] = components
-    return result
+    return {key: _component_metadata(series)
+            for key, series in _iter_grouped_series(_group_resources(resources))}
+
+
+def _component_metadata(series):
+    components = {}
+    for rid, component in series.components.items():
+        event = component.event
+        values = {}
+        if "PRIORITY" in event:
+            priority = int(event["PRIORITY"])
+            if not 0 <= priority <= 9:
+                raise ValueError("Некорректная явная важность события.")
+            values["priority"] = priority
+        if "TRANSP" in event:
+            transparency = str(event["TRANSP"]).upper()
+            if transparency not in {"TRANSPARENT", "OPAQUE"}:
+                raise ValueError("Некорректная занятость события.")
+            values["transparency"] = transparency
+        if "ORGANIZER" in event:
+            values["organizer"] = str(event["ORGANIZER"]).casefold()
+        if "CATEGORIES" in event:
+            values["analysis_categories"] = tuple(str(v) for prop in _values(event, "CATEGORIES") for v in prop.cats)
+        components[rid] = values
+    return components
+
+
+def select_week(resources, first_day, *, previous_resources=None, series_previous_resources=None):
+    """Keep the established day selector, parsing one series for all seven days.
+
+    Only one parsed current series is retained at a time; historical move
+    notices keep the existing coherent-history comparison and day boundaries.
+    """
+    try:
+        days = [first_day + timedelta(days=offset) for offset in range(7)]
+        windows = [_day_window(day) for day in days]
+        groups = _group_resources(resources)
+        previous = _previous_masters(previous_resources) if previous_resources is not None else {}
+        selected = [[] for _ in days]
+        for key, series in _iter_grouped_series(groups):
+            index = {key: _component_metadata(series)}
+            for bucket, (start, end) in zip(selected, windows):
+                bucket.extend(enrich(event, index) for event in
+                              _select_series_day(series, start, end, previous.get(key)))
+        return [(day, SelectionResult(_distinct_events(events),
+                    _series_changes(groups, series_previous_resources, start, end)))
+                for day, events, (start, end) in zip(days, selected, windows)]
+    except SelectionError:
+        raise
+    except Exception:
+        raise SelectionError("Не удалось безопасно разобрать недельное расписание.") from None
 
 
 def enrich(event, index):
