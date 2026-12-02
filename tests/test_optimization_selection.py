@@ -1,6 +1,7 @@
 """Weekly analysis preserves day-selection semantics without seven full parses."""
 
 from datetime import date
+from dataclasses import replace
 import unittest
 from unittest.mock import patch
 
@@ -59,6 +60,15 @@ class WeeklySelectionTests(unittest.TestCase):
         current = [resource(event("past", "DTSTART:20200101T070000Z", "DURATION:PT1H", "PRIORITY:12"))]
         with self.assertRaises(selection.SelectionError):
             select_week(current, date(2026, 12, 3))
+
+    def test_unchanged_history_does_not_repeat_full_parsing(self):
+        current = [resource(event(str(n), "DTSTART:20261203T070000Z", "DURATION:PT1H")) for n in range(12)]
+        # Snapshot persistence intentionally omits the account email.
+        previous = [replace(item, account_email="") for item in current]
+        self.assert_matches_days(current, previous=previous)
+        with patch.object(selection, "_read_series", wraps=selection._read_series) as parse:
+            select_week(current, date(2026, 12, 3), previous_resources=previous)
+        self.assertEqual(parse.call_count, 12)
 
 
 if __name__ == "__main__":
