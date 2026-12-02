@@ -22,10 +22,9 @@ from .mailru import MailRuCredentials
 from .local_state import advance_snapshot, read_snapshot, write_snapshot, write_private
 from .optimization import MOSCOW, analyze, local, render
 from .optimization_store import OptimizationError, store
-from .optimization_selection import metadata, enrich
+from .optimization_selection import select_week
 from .push_transport import PushoverSettings, PushError, PushUncertain, send_notification
 from .push_style import notification_title
-from .selection import select_day_with_changes
 from .smtp_delivery import MailSettings, SMTPDeliveryError, SMTPDeliveryUncertain, submit_message
 
 PREPARE = time(18, 40)
@@ -54,17 +53,14 @@ def _collect(directory, journal, *, clock):
         if google_enabled():
             accounts["google"] = GoogleCredentials.from_environment().expected_email
         resources = to_calendar_resources(synchronized.resources, account_emails=accounts)
-        analysis_metadata = metadata(resources)
         snapshot_path = Path(directory) / "optimization" / "calendar-state.json"
         old = read_snapshot(snapshot_path)
         snapshot = advance_snapshot(resources, old)
         events, changes, dates = [], [], []
         first = started.date() + timedelta(days=1)
-        for offset in range(7):
-            day = first + timedelta(days=offset)
-            selection = select_day_with_changes(resources, day, previous_resources=snapshot.previous,
-                                                series_previous_resources=snapshot.series_previous)
-            events.extend(enrich(event, analysis_metadata) for event in selection.events)
+        for day, selection in select_week(resources, first, previous_resources=snapshot.previous,
+                                          series_previous_resources=snapshot.series_previous):
+            events.extend(selection.events)
             for change in selection.series_changes:
                 before = ", ".join(i.start + " — " + (i.end or "?") for i in change.old_intervals) or "нет"
                 after = ", ".join(i.start + " — " + (i.end or "?") for i in change.new_intervals) or "нет"
