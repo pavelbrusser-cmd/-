@@ -56,7 +56,13 @@ def select_week(resources, first_day, *, previous_resources=None, series_previou
         days = [first_day + timedelta(days=offset) for offset in range(7)]
         windows = [_day_window(day) for day in days]
         groups = _group_resources(resources)
-        previous = _previous_masters(previous_resources) if previous_resources is not None else {}
+        # Identical raw groups are validated by the current-series parser below.
+        # Their old interval is identical, so they cannot create a move notice.
+        # Parse history only where it differs; keep remembered moves intact.
+        previous_groups = _group_resources(previous_resources) if previous_resources is not None else {}
+        previous = {key: _previous_masters(group).get(key)
+                    for key, group in previous_groups.items()
+                    if [item.data for item in group] != [item.data for item in groups.get(key, ())]}
         selected = [[] for _ in days]
         for key, series in _iter_grouped_series(groups):
             index = {key: _component_metadata(series)}

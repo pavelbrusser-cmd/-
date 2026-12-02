@@ -50,7 +50,8 @@ class ForwardTests(unittest.TestCase):
             session["csrf"] = "csrf-value"
 
     def post(self, **changes):
-        values = dict(csrf="csrf-value", operation="forward", sender=self.account.username)
+        values = dict(csrf="csrf-value", operation="forward", sender=self.account.username,
+                      recipient="recipient@example.test")
         values.update(changes)
         return self.client.post(self.path, data=values)
 
@@ -73,11 +74,13 @@ class ForwardTests(unittest.TestCase):
             self.assertNotEqual(session["csrf"], csrf)
         self.sender.assert_not_called()
 
-    def test_owner_get_shows_sender_destination_and_escaped_exact_report(self):
+    def test_owner_get_shows_sender_empty_destination_and_escaped_exact_report(self):
         self.owner()
         response = self.client.get(self.path)
         self.assertIn("owner@yandex.ru", response.text)
-        self.assertIn("pab@gazprombank.ru", response.text)
+        self.assertNotIn("pab@gazprombank.ru", response.text)
+        self.assertIn('type="email" name="recipient"', response.text)
+        self.assertNotIn('name="recipient" value=', response.text)
         self.assertIn("Важная встреча", response.text)
         self.assertIn("&lt;script&gt;", response.text)
         self.assertNotIn("<script>", response.text)
@@ -85,19 +88,18 @@ class ForwardTests(unittest.TestCase):
         self.assertEqual(response.headers["Referrer-Policy"], "no-referrer")
         self.sender.assert_not_called()
 
-    def test_post_uses_fixed_destination_and_same_yandex_sender_then_no_duplicate(self):
+    def test_post_uses_entered_destination_and_same_yandex_sender_then_no_duplicate(self):
         self.owner()
-        response = self.post(recipient="attacker@example.test")
+        response = self.post(recipient="recipient@example.test")
         self.assertEqual(response.status_code, 303)
         account, body = self.sender.call_args.args
-        self.assertEqual(account.recipient, "pab@gazprombank.ru")
+        self.assertEqual(account.recipient, "recipient@example.test")
         self.assertEqual(account.username, "owner@yandex.ru")
         message = BytesParser(policy=policy.default).parsebytes(body)
-        self.assertEqual(message["To"], "pab@gazprombank.ru")
+        self.assertEqual(message["To"], "recipient@example.test")
         self.assertEqual(message["From"].addresses[0].addr_spec, "owner@yandex.ru")
         self.assertEqual(message["X-Schedule-Report"], self.saved["digest"])
         self.assertNotIn("/recommendations/", message.get_body(preferencelist=("plain",)).get_content())
-        self.assertNotIn("attacker", body.decode())
         self.post(); self.client.get(self.path)
         self.assertEqual(self.sender.call_count, 1)
 
@@ -172,7 +174,56 @@ class ForwardTests(unittest.TestCase):
         self.post()
         self.assertEqual(self.sender.call_count, 1)
         with store(self.directory) as journal:
-            self.assertEqual(journal.receipts("daily-2026-12-02")["forward"]["state"], "uncertain")
+            channel = forwarding.receipt_channel("recipient@example.test")
+            self.assertEqual(journal.receipts("daily-2026-12-02")[channel]["state"], "uncertain")
+
+    def test_separate_recipients_have_independent_receipts_and_message_ids(self):
+        self.owner()
+        self.post(recipient="first@example.test")
+        first = BytesParser(policy=policy.default).parsebytes(self.sender.call_args.args[1])
+        self.post(recipient="second@example.test")
+        second = BytesParser(policy=policy.default).parsebytes(self.sender.call_args.args[1])
+        self.post(recipient=" FIRST@EXAMPLE.TEST ")
+        self.assertEqual(self.sender.call_count, 2)
+        self.assertNotEqual(first["Message-ID"], second["Message-ID"])
+        self.assertEqual(first["X-Schedule-Report"], second["X-Schedule-Report"])
+        with store(self.directory) as journal:
+            self.assertEqual(len(journal.receipts("daily-2026-12-02")), 2)
+
+    def test_empty_invalid_multiple_or_injected_address_never_sends(self):
+        self.owner()
+        for value in ("", " ", "x", "x@", "a@example.test,b@example.test", "a@example.test;b@example.test",
+                      "Name <a@example.test>", "a@example.test\r\nBcc: other@example.test",
+                      "a@example.test\n", "a@example.test\x00", "<script>@example.test", "я@example.test"):
+            with self.subTest(value=value):
+                response = self.post(recipient=value)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('name="recipient"', response.text)
+        self.sender.assert_not_called()
+        with store(self.directory) as journal:
+            self.assertEqual(journal.receipts("daily-2026-12-02"), {})
+            self.assertFalse(journal.get("daily-2026-12-02")["frozen"])
+
+    def test_get_query_does_not_prefill_recipient_and_get_after_send_remains_blank(self):
+        self.owner()
+        response = self.client.get(self.path + "?recipient=other@example.test")
+        self.assertNotIn("other@example.test", response.text)
+        self.post()
+        response = self.client.get(self.path)
+        self.assertIn("Получатель: recipient@example.test", response.text)
+        self.assertIn('type="email" name="recipient" placeholder=', response.text)
+        self.assertNotIn('name="recipient" value=', response.text)
+        self.assertEqual(self.sender.call_count, 1)
+
+    def test_legacy_forward_receipt_still_prevents_duplicate_to_original_address(self):
+        self.owner()
+        with store(self.directory) as journal:
+            journal.prepare_forward("daily-2026-12-02")
+            journal.transition("daily-2026-12-02", "forward", "submitting", attempt=True)
+        self.post(recipient="pab@gazprombank.ru")
+        self.sender.assert_not_called()
+        self.post(recipient="different@example.test")
+        self.assertEqual(self.sender.call_count, 1)
 
     def test_daily_deliveries_cannot_dispatch_forward_receipt(self):
         from calendar_digest import optimization_automation as automation
@@ -181,11 +232,14 @@ class ForwardTests(unittest.TestCase):
             for channel in ("email", "push"):
                 journal.transition("daily-2026-12-02", channel, "accepted")
             journal.prepare_forward("daily-2026-12-02")
+            channel = forwarding.receipt_channel("recipient@example.test")
+            journal.prepare_forward("daily-2026-12-02", channel)
             with patch.object(automation, "send_notification") as push, patch.object(automation, "submit_message") as mail:
                 with patch.dict("os.environ", {"DIGEST_PUBLIC_URL":"https://calendar.example.test", "DIGEST_ACTION_SECRET":SECRET}):
                     automation._deliver(journal, "daily-2026-12-02", clock=lambda:self.now)
                 push.assert_not_called(); mail.assert_not_called()
             self.assertEqual(journal.receipts("daily-2026-12-02")["forward"]["state"], "pending")
+            self.assertEqual(journal.receipts("daily-2026-12-02")[channel]["state"], "pending")
 
     def test_push_button_link_and_caption_are_encrypted(self):
         payload = _payload(SETTINGS, title="🟣 Рекомендации", message="Подробности в письме",

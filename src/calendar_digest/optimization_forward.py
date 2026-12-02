@@ -15,10 +15,9 @@ import re
 from .action_links import public_url
 from .optimization import local, render
 from .optimization_store import OptimizationError
-from .smtp_delivery import MailSettings, SMTPDeliveryError, SMTPDeliveryUncertain, submit_message
+from .smtp_delivery import MailSettings, SMTPDeliveryError, SMTPDeliveryUncertain, submit_message, _address
 
-RECIPIENT = "pab@gazprombank.ru"
-BUTTON = "Отправить на pab@gazprombank.ru"
+BUTTON = "Отправить по почте"
 _TOKEN = re.compile(r"([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})\Z")
 
 
@@ -51,22 +50,45 @@ def read_link(journal, token, *, now, secret):
     return link, saved
 
 
-def settings():
-    value = replace(MailSettings.from_environment(), recipient=RECIPIENT)
+def normalize_recipient(value):
+    if not isinstance(value, str):
+        raise OptimizationError("Введите один полный email в поле «Кому».")
+    value = value.strip(" \t")
+    if not _address(value):
+        raise OptimizationError("Введите один полный email без имени, пробелов и разделителей в поле «Кому».")
+    local_part, domain = value.rsplit("@", 1)
+    return local_part + "@" + domain.lower()
+
+
+def receipt_channel(recipient):
+    recipient = normalize_recipient(recipient).casefold()
+    # Keep receipts created by the former fixed-recipient implementation.
+    # This is only a legacy receipt lookup, never a default destination.
+    if recipient == "pab@gazprombank.ru":
+        return "forward"
+    return "forward:" + hashlib.sha256(recipient.encode()).hexdigest()
+
+
+def settings(recipient=None):
+    value = MailSettings.from_environment()
+    if recipient is not None:
+        value = replace(value, recipient=normalize_recipient(recipient))
     if value.host.casefold() not in {"smtp.yandex.ru", "smtp.yandex.com"}:
         raise OptimizationError("Для отправки рекомендаций требуется существующий SMTP Яндекса.")
     return value
 
 
-def forward(journal, token, *, clock, secret, expected_sender):
+def forward(journal, token, *, clock, secret, expected_sender, recipient):
     link, saved = read_link(journal, token, now=clock(), secret=secret)
     key = link["key"]
-    account = settings()
+    recipient = normalize_recipient(recipient)
+    account = settings(recipient)
     if not hmac.compare_digest(account.username.encode(), expected_sender.encode()):
         raise OptimizationError("Адрес отправителя изменился. Откройте страницу заново.")
-    journal.prepare_forward(key)
+    channel = receipt_channel(recipient)
+    journal.prepare_forward(key, channel)
     journal.recover(key)
-    receipt = journal.receipts(key)["forward"]
+    receipt = journal.receipts(key)[channel]
     if receipt["state"] not in {"pending", "retry"}:
         return receipt["state"]
     if receipt["retry_at"] and local(clock()) < local(datetime.fromisoformat(receipt["retry_at"])):
@@ -74,34 +96,34 @@ def forward(journal, token, *, clock, secret, expected_sender):
     body, html, _ = render(saved["report"])  # Never forward the private action link.
     message = EmailMessage(policy=SMTP)
     message["From"] = Address(display_name=account.sender_name, addr_spec=account.username)
-    message["To"] = Address(addr_spec=RECIPIENT)
+    message["To"] = Address(addr_spec=recipient)
     message["Subject"] = "Рекомендации по графику на " + saved["report"]["first_day"]
     message["Date"] = format_datetime(local(clock()))
-    identity = hashlib.sha256((key + ":" + RECIPIENT).encode()).hexdigest()
+    identity = hashlib.sha256((key + ":" + recipient.casefold()).encode()).hexdigest()
     message["Message-ID"] = f"<recommendations-forward-{identity}@{account.username.split('@')[1]}>"
     message["X-Schedule-Report"] = saved["digest"]
     message.set_content(body, charset="utf-8")
     message.add_alternative(html, subtype="html", charset="utf-8")
-    journal.transition(key, "forward", "sending", attempt=True)
+    journal.transition(key, channel, "sending", attempt=True)
 
     def checkpoint():
         # Authentication may take long enough for the seven-day link to expire.
         read_link(journal, token, now=clock(), secret=secret)
-        journal.transition(key, "forward", "submitting")
+        journal.transition(key, channel, "submitting")
 
     try:
         submit_message(account, message.as_bytes(), before_data=checkpoint)
     except SMTPDeliveryUncertain:
-        journal.transition(key, "forward", "uncertain")
+        journal.transition(key, channel, "uncertain")
     except SMTPDeliveryError as error:
-        journal.transition(key, "forward", "retry" if error.retryable else "failed",
+        journal.transition(key, channel, "retry" if error.retryable else "failed",
                            retry_at=(local(clock()) + timedelta(minutes=5)).isoformat() if error.retryable else None)
     except Exception:
-        uncertain = journal.receipts(key)["forward"]["state"] == "submitting"
-        journal.transition(key, "forward", "uncertain" if uncertain else "retry",
+        uncertain = journal.receipts(key)[channel]["state"] == "submitting"
+        journal.transition(key, channel, "uncertain" if uncertain else "retry",
                            retry_at=(local(clock()) + timedelta(minutes=5)).isoformat() if not uncertain else None)
     else:
-        if journal.receipts(key)["forward"]["state"] != "submitting":
+        if journal.receipts(key)[channel]["state"] != "submitting":
             raise OptimizationError("Транспорт не подтвердил границу отправки.")
-        journal.transition(key, "forward", "accepted")
-    return journal.receipts(key)["forward"]["state"]
+        journal.transition(key, channel, "accepted")
+    return journal.receipts(key)[channel]["state"]

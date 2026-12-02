@@ -50,7 +50,7 @@ class AutomationTests(unittest.TestCase):
     def accept_push(self, settings, *, title, message, before_send, url, url_title):
         self.assertTrue(title.startswith("🟣"))
         self.assertIn("/recommendations/", url)
-        self.assertIn("pab@gazprombank.ru", url_title)
+        self.assertEqual("Отправить по почте", url_title)
         before_send()
 
     def cycle(self):
