@@ -280,4 +280,7 @@ def create_app(config=None, backend=None):
     from .google_connection_web import register_google_connection
     register_google_connection(app, attempts=attempts, attempts_lock=attempts_lock,
                                password_digest=password_digest)
+    from .optimization_web import register_optimization
+    register_optimization(app, attempts=attempts, attempts_lock=attempts_lock,
+                          password_digest=password_digest)
     return app

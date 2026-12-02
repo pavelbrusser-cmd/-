@@ -333,7 +333,7 @@ class AutomaticPushTests(unittest.TestCase):
         self.changed = 0
         self.now += timedelta(minutes=1)
         self.assertEqual(self.run_cycle()['accepted'], 1)
-        self.assertEqual(self.sender.call_args.kwargs['title'], 'Поручение · перенесено на 07:00 МСК')
+        self.assertEqual(self.sender.call_args.kwargs['title'], '🔵 Поручение · перенесено на 07:00 МСК')
         self.assertEqual(self.run_cycle()['accepted'], 0)
         self.assertEqual(self.summary()['counts']['accepted'], 1)
         self.assertEqual(self.sender.call_count, 1)
@@ -446,7 +446,7 @@ class PushFormattingTests(unittest.TestCase):
                     'event_start': start, 'notify_at': '2026-10-15T04:00:00+00:00',
                     'title': 'Проверка', 'calendar_name': 'Контроль',
                 })
-                self.assertEqual(title, 'Поручение · перенесено на 07:00 МСК')
+                self.assertEqual(title, '🔵 Поручение · перенесено на 07:00 МСК')
                 self.assertIn('15.10.2026 в ', message)
 
     def test_hourly_notification_without_deferral_keeps_exact_interval_label(self):
@@ -458,13 +458,13 @@ class PushFormattingTests(unittest.TestCase):
                     'event_start': start, 'notify_at': '2026-10-15T07:00:00+03:00',
                     'title': 'Проверка', 'calendar_name': 'Контроль',
                 })
-                self.assertEqual(title, 'Поручение · ' + reason)
+                self.assertEqual(title, '🔵 Поручение · ' + reason)
 
     def test_birthday_text_is_plain_bounded_and_has_calendar_date(self):
         title, message = notification_text({'category':'birthdays','rule':'d1', 'all_day':True,
             'event_start':'2026-10-16', 'title':'<b>Имя</b>\x00\n' + 'Я' * 2000,
             'calendar_name':'График'})
-        self.assertEqual(title, 'День рождения · за 1 день')
+        self.assertEqual(title, '🟡 День рождения · за 1 день')
         self.assertIn('16.10.2026 · весь день', message)
         self.assertNotIn('\x00', message)
         self.assertLessEqual(len(message), 1024)

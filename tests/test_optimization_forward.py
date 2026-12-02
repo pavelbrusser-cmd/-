@@ -1,0 +1,202 @@
+"""Owner-only forwarding of the exact report; all SMTP calls are mocked."""
+
+from datetime import datetime, timedelta
+from email import policy
+from email.parser import BytesParser
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs
+
+from calendar_digest.action_web import create_app
+from calendar_digest.optimization import analyze, MOSCOW
+from calendar_digest.optimization_store import store, Store, OptimizationError
+from calendar_digest import optimization_forward as forwarding
+from calendar_digest.push_transport import _payload, PushError
+from calendar_digest.smtp_delivery import MailSettings, SMTPDeliveryError, SMTPDeliveryUncertain
+from test_optimization import meeting
+from test_push_transport import SETTINGS, decrypted
+
+SECRET = "secret-for-forward-testing-" * 2
+PASSWORD = "owner-test-password-" * 2
+
+
+class ForwardTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.now = datetime(2026,12,2,19,tzinfo=MOSCOW)
+        self.report = analyze([meeting(priority=1, title="Важная встреча <script>bad</script>")], now=self.now)
+        self.enterContext(patch.dict("os.environ", {}, clear=True))
+        self.account = MailSettings("owner@yandex.ru", "test-password", "brusser@mail.ru")
+        self.enterContext(patch.object(forwarding.MailSettings, "from_environment", return_value=self.account))
+        self.sender = self.enterContext(patch.object(forwarding, "submit_message", side_effect=self.accept))
+        with store(self.directory) as journal:
+            self.saved = journal.save("daily-2026-12-02", self.report)
+            self.url = forwarding.issue_url(journal, "daily-2026-12-02", now=self.now,
+                                            base_url="https://calendar.example.test", secret=SECRET)
+        self.path = self.url.removeprefix("https://calendar.example.test")
+        self.token = self.path.rsplit("/", 1)[1]
+        self.app = create_app(dict(TESTING=True, STATE_DIR=str(self.directory), SECRET_KEY=SECRET,
+                                   WEB_PASSWORD=PASSWORD, OPTIMIZATION_CLOCK=lambda:self.now))
+        self.client = self.app.test_client()
+
+    def accept(self, settings, body, *, before_data):
+        before_data()
+
+    def owner(self):
+        with self.client.session_transaction() as session:
+            session["owner"] = True
+            session["csrf"] = "csrf-value"
+
+    def post(self, **changes):
+        values = dict(csrf="csrf-value", operation="forward", sender=self.account.username)
+        values.update(changes)
+        return self.client.post(self.path, data=values)
+
+    def test_scanner_get_and_unauthenticated_post_never_send_or_show_report(self):
+        response = self.client.get(self.path)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("Важная встреча", response.text)
+        self.assertIn("Пароль сервиса", response.text)
+        self.assertEqual(self.post().status_code, 400)
+        self.sender.assert_not_called()
+
+    def test_existing_owner_login_csrf_rotation(self):
+        self.client.get(self.path)
+        with self.client.session_transaction() as session:
+            csrf = session["csrf"]
+        response = self.client.post(self.path, data=dict(operation="login", csrf=csrf, password=PASSWORD))
+        self.assertEqual(response.status_code, 303)
+        with self.client.session_transaction() as session:
+            self.assertTrue(session["owner"])
+            self.assertNotEqual(session["csrf"], csrf)
+        self.sender.assert_not_called()
+
+    def test_owner_get_shows_sender_destination_and_escaped_exact_report(self):
+        self.owner()
+        response = self.client.get(self.path)
+        self.assertIn("owner@yandex.ru", response.text)
+        self.assertIn("pab@gazprombank.ru", response.text)
+        self.assertIn("Важная встреча", response.text)
+        self.assertIn("&lt;script&gt;", response.text)
+        self.assertNotIn("<script>", response.text)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.assertEqual(response.headers["Referrer-Policy"], "no-referrer")
+        self.sender.assert_not_called()
+
+    def test_post_uses_fixed_destination_and_same_yandex_sender_then_no_duplicate(self):
+        self.owner()
+        response = self.post(recipient="attacker@example.test")
+        self.assertEqual(response.status_code, 303)
+        account, body = self.sender.call_args.args
+        self.assertEqual(account.recipient, "pab@gazprombank.ru")
+        self.assertEqual(account.username, "owner@yandex.ru")
+        message = BytesParser(policy=policy.default).parsebytes(body)
+        self.assertEqual(message["To"], "pab@gazprombank.ru")
+        self.assertEqual(message["From"].addresses[0].addr_spec, "owner@yandex.ru")
+        self.assertEqual(message["X-Schedule-Report"], self.saved["digest"])
+        self.assertNotIn("/recommendations/", message.get_body(preferencelist=("plain",)).get_content())
+        self.assertNotIn("attacker", body.decode())
+        self.post(); self.client.get(self.path)
+        self.assertEqual(self.sender.call_count, 1)
+
+    def test_csrf_missing_and_wrong_operation_do_not_send(self):
+        self.owner()
+        self.assertEqual(self.post(csrf="bad").status_code, 400)
+        self.assertEqual(self.post(operation="delete").status_code, 400)
+        self.sender.assert_not_called()
+
+    def test_sender_change_requires_new_review(self):
+        self.owner()
+        self.assertEqual(self.post(sender="old@yandex.ru").status_code, 400)
+        self.sender.assert_not_called()
+
+    def test_signed_link_expiry_and_tampering(self):
+        self.owner()
+        modified = self.path[:-1] + ("A" if self.path[-1] != "A" else "B")
+        self.assertEqual(self.client.get(modified).status_code, 400)
+        self.now += timedelta(days=7)
+        self.assertEqual(self.client.get(self.path).status_code, 400)
+        self.assertEqual(self.post().status_code, 400)
+        self.sender.assert_not_called()
+
+    def test_mutated_report_cannot_be_forwarded_with_old_link(self):
+        self.owner()
+        with store(self.directory) as journal:
+            report = dict(self.report, issues=["changed"])
+            journal.save("daily-2026-12-02", report)
+        self.assertEqual(self.post().status_code, 400)
+        self.sender.assert_not_called()
+
+    def test_non_yandex_transport_rejected(self):
+        self.owner()
+        with patch.object(forwarding, "settings", side_effect=OptimizationError("Настройте Яндекс")):
+            self.assertEqual(self.post().status_code, 400)
+        self.sender.assert_not_called()
+        with patch.object(forwarding.MailSettings, "from_environment", return_value=MailSettings("x@example.test", "pw", "x@example.test", host="smtp.example.test")):
+            with self.assertRaises(OptimizationError):
+                forwarding.settings()
+
+    def test_lost_reply_is_not_replayed(self):
+        self.owner()
+        def uncertain(settings, body, *, before_data):
+            before_data()
+            raise SMTPDeliveryUncertain("unknown")
+        self.sender.side_effect = uncertain
+        self.post(); self.post()
+        self.assertEqual(self.sender.call_count, 1)
+        self.assertIn("повтор заблокирован", self.client.get(self.path).text)
+
+    def test_transient_rejection_only_retried_on_explicit_post_after_five_minutes(self):
+        self.owner()
+        self.sender.side_effect = SMTPDeliveryError("offline", retryable=True)
+        self.post(); self.post()
+        self.assertEqual(self.sender.call_count, 1)
+        self.now += timedelta(minutes=5)
+        self.client.get(self.path)
+        self.assertEqual(self.sender.call_count, 1)
+        self.sender.side_effect = self.accept
+        self.post()
+        self.assertEqual(self.sender.call_count, 2)
+
+    def test_submission_intent_commit_then_error_remains_uncertain(self):
+        self.owner()
+        original = Store.transition
+        def fail(journal, key, channel, state, **kwargs):
+            original(journal, key, channel, state, **kwargs)
+            if state == "submitting":
+                raise OSError("after commit")
+        with patch.object(Store, "transition", fail):
+            self.post()
+        self.post()
+        self.assertEqual(self.sender.call_count, 1)
+        with store(self.directory) as journal:
+            self.assertEqual(journal.receipts("daily-2026-12-02")["forward"]["state"], "uncertain")
+
+    def test_daily_deliveries_cannot_dispatch_forward_receipt(self):
+        from calendar_digest import optimization_automation as automation
+        with store(self.directory) as journal:
+            journal.freeze("daily-2026-12-02")
+            for channel in ("email", "push"):
+                journal.transition("daily-2026-12-02", channel, "accepted")
+            journal.prepare_forward("daily-2026-12-02")
+            with patch.object(automation, "send_notification") as push, patch.object(automation, "submit_message") as mail:
+                with patch.dict("os.environ", {"DIGEST_PUBLIC_URL":"https://calendar.example.test", "DIGEST_ACTION_SECRET":SECRET}):
+                    automation._deliver(journal, "daily-2026-12-02", clock=lambda:self.now)
+                push.assert_not_called(); mail.assert_not_called()
+            self.assertEqual(journal.receipts("daily-2026-12-02")["forward"]["state"], "pending")
+
+    def test_push_button_link_and_caption_are_encrypted(self):
+        payload = _payload(SETTINGS, title="🟣 Рекомендации", message="Подробности в письме",
+                           url=self.url, url_title=forwarding.BUTTON)
+        values = parse_qs(payload.decode())
+        self.assertEqual(decrypted(values["url"][0]), self.url)
+        self.assertEqual(decrypted(values["url_title"][0]), forwarding.BUTTON)
+        self.assertNotIn(self.url, payload.decode())
+        with self.assertRaises(PushError):
+            _payload(SETTINGS, title="Тест", message="Тест", url=None, url_title="Кнопка")
+
+
+if __name__ == "__main__":
+    unittest.main()
