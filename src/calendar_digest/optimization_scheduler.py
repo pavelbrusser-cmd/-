@@ -17,7 +17,7 @@ PREPARE = wall_time(18, 40)
 SEND = wall_time(19)
 FALLBACK = wall_time(19, 20)
 CUTOFF = wall_time(19, 30)
-MAX_JOB_SECONDS = 10 * 60
+MAX_JOB_SECONDS = 20 * 60
 
 
 def job_timeout(now):
