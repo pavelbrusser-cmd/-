@@ -138,7 +138,7 @@ class GoogleReminderPolicyTests(unittest.TestCase):
                             "SUMMARY:<b>Private meeting</b>"), name="Google <script>private</script>")
         entries = plan([item], start="2026-10-15T00:00:00+03:00", end="2026-10-16T00:00:00+03:00").reminders
         title, message = notification_text(asdict(entries[0]))
-        self.assertEqual(title, "Событие Google · перенесено на 07:00 МСК")
+        self.assertEqual(title, "🔵 Событие Google · перенесено на 07:00 МСК")
         self.assertIn("15.10.2026 в 04:00 МСК", message)
         self.assertNotIn("Поручение", title)
         html = render_reminder_preview(entries, date(2026, 10, 15), days=1,
@@ -173,7 +173,7 @@ class GoogleAutomaticReminderTests(unittest.TestCase):
 
     def accept(self, settings, *, title, message, before_send):
         before_send()
-        self.assertTrue(title.startswith("Событие Google · "))
+        self.assertTrue(title.startswith("🔵 Событие Google · "))
         return {"state": "accepted", "encrypted": True}
 
     def run_cycle(self):
@@ -191,12 +191,12 @@ class GoogleAutomaticReminderTests(unittest.TestCase):
         planner.assert_called_once()
         self.assertEqual(morning["queue"]["policy_version"], "3")
         self.assertEqual(morning["accepted"], 1)
-        self.assertEqual(self.sender.call_args.kwargs["title"], "Событие Google · за 1 день")
+        self.assertEqual(self.sender.call_args.kwargs["title"], "🔵 Событие Google · за 1 день")
         self.assertEqual(self.run_cycle()["accepted"], 0)
         self.now = datetime(2026, 10, 15, 11, tzinfo=timezone.utc)
         hourly = self.run_cycle()
         self.assertEqual(hourly["accepted"], 1)
-        self.assertEqual(self.sender.call_args.kwargs["title"], "Событие Google · за 1 час")
+        self.assertEqual(self.sender.call_args.kwargs["title"], "🔵 Событие Google · за 1 час")
         self.assertEqual(self.run_cycle()["accepted"], 0)
         self.assertEqual(self.sender.call_count, 2)
 
@@ -221,7 +221,7 @@ class GoogleAutomaticReminderTests(unittest.TestCase):
         self.changed = 0
         self.now += timedelta(minutes=1)
         self.assertEqual(self.run_cycle()["accepted"], 1)
-        self.assertEqual(self.sender.call_args.kwargs["title"], "Событие Google · перенесено на 07:00 МСК")
+        self.assertEqual(self.sender.call_args.kwargs["title"], "🔵 Событие Google · перенесено на 07:00 МСК")
         self.assertEqual(self.run_cycle()["accepted"], 0)
 
     def test_unknown_google_delivery_is_never_retried(self):
