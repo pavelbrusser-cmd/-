@@ -16,6 +16,9 @@ class AnalysisEvent(DigestEvent):
     transparency: str = "OPAQUE"
     organizer: str = ""
     analysis_categories: tuple[str, ...] = ()
+    description: str = ""
+    attendees: tuple[tuple[str, str], ...] = ()
+    scenario_replacement: bool = False  # Internal only; never read from ICS properties.
 
 
 def metadata(resources):
@@ -42,6 +45,11 @@ def _component_metadata(series):
             values["organizer"] = str(event["ORGANIZER"]).casefold()
         if "CATEGORIES" in event:
             values["analysis_categories"] = tuple(str(v) for prop in _values(event, "CATEGORIES") for v in prop.cats)
+        if "DESCRIPTION" in event:
+            values["description"] = str(event["DESCRIPTION"])
+        if "ATTENDEE" in event:
+            values["attendees"] = tuple((str(v).casefold().removeprefix("mailto:"),
+                                          str(v.params.get("CN", ""))) for v in _values(event, "ATTENDEE"))
         components[rid] = values
     return components
 

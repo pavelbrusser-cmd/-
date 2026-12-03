@@ -15,6 +15,7 @@ import re
 from .action_links import public_url
 from .optimization import local, render
 from .optimization_store import OptimizationError
+from .optimization_working_copy import render_working
 from .smtp_delivery import MailSettings, SMTPDeliveryError, SMTPDeliveryUncertain, submit_message, _address
 
 BUTTON = "Отправить по почте"
@@ -93,7 +94,7 @@ def forward(journal, token, *, clock, secret, expected_sender, recipient):
         return receipt["state"]
     if receipt["retry_at"] and local(clock()) < local(datetime.fromisoformat(receipt["retry_at"])):
         return "retry"
-    body, html, _ = render(saved["report"])  # Never forward the private action link.
+    body, html = render_working(saved["report"])  # Never forward private details or action links.
     message = EmailMessage(policy=SMTP)
     message["From"] = Address(display_name=account.sender_name, addr_spec=account.username)
     message["To"] = Address(addr_spec=recipient)

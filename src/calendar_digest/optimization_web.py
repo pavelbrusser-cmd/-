@@ -11,6 +11,7 @@ from flask import redirect, render_template_string, request, session
 
 from .calendar_operation_lock import CalendarBusy
 from .optimization import render
+from .optimization_working_copy import render_working
 from .optimization_forward import forward, read_link, settings, normalize_recipient, receipt_channel
 from .optimization_store import OptimizationError, store
 from .smtp_delivery import SMTPDeliveryError
@@ -24,7 +25,7 @@ TEMPLATE = '''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <label>Пароль сервиса <input type="password" name="password" autocomplete="current-password" maxlength="256" required></label>
 <button type="submit">Войти</button></form>{% endif %}
 {% if body %}<p>От: <strong>{{ sender }}</strong></p>
-<p>Введите email получателя. Будет отправлен сохранённый отчёт ниже.</p>
+<p>Введите email получателя. Будет отправлена рабочая версия ниже: личные подробности исключены, ограничения времени обозначены «занято».</p>
 <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="operation" value="forward"><input type="hidden" name="sender" value="{{ sender }}">
 <label>Кому <input type="email" name="recipient" placeholder="Введите email получателя" autocomplete="off" maxlength="254" required></label>
@@ -76,7 +77,7 @@ def register_optimization(app, *, attempts, attempts_lock, password_digest):
             with store(Path(app.config["STATE_DIR"])) as journal:
                 link, saved = read_link(journal, token, now=clock(), secret=app.config["SECRET_KEY"])
                 account = settings()
-                body, _, _ = render(saved["report"])
+                body, _ = render_working(saved["report"])
                 # The namespace lock excludes any live sender. Recover only
                 # interrupted receipts; opening the page never dispatches mail.
                 journal.recover(link["key"])

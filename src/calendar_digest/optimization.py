@@ -3,9 +3,12 @@
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, time, timedelta
 from html import escape
+import re
 from zoneinfo import ZoneInfo
 
 from .selection import DigestEvent
+from .optimization_classification import classify, working_meeting
+from .optimization_statistics import event_id, calculate, summary_lines
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 
@@ -65,7 +68,7 @@ def significant_date(event):
     })
 
 
-def analyze(events, *, now, complete=True, issues=(), changes=(), significant_dates=(), policy=Policy()):
+def analyze(events, *, now, complete=True, issues=(), changes=(), significant_dates=(), policy=Policy(), scenario_actions=None):
     now = local(now)
     first = now.date() + timedelta(days=1)
     start = datetime.combine(first, time.min, MOSCOW)
@@ -75,6 +78,7 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
     observed = {}
     dates = list(significant_dates)
     moves = list(changes)
+    classified = []
     # Selectors may return moved-away rows and the same multi-day event on
     # several days. Only its actual interval contributes to occupancy.
     for event in events:
@@ -90,7 +94,8 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
         observed[identity] = event
         if event.original_start:
             moves.append(f"{plain(event.title)}: {event.original_start} → {event.start}")
-        if event.event_status == "CANCELLED" or event.participation == "DECLINED":
+        category = classify(event)
+        if event.event_status == "CANCELLED" or (event.participation == "DECLINED" and category.kind != "control"):
             continue
         a, b = instant(event.start), instant(event.end)
         if not (a < finish and b > start) and not (start <= a < finish and b <= a):
@@ -99,6 +104,15 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
             dates.append(f"{a:%d.%m}: {plain(event.title)}")
             continue
         if event.transparency == "TRANSPARENT":
+            continue
+        classified.append(dict(event_id=event_id(event), title=plain(event.title), date=a.date().isoformat(),
+                               start=event.start, end=event.end, **asdict(category)))
+        if category.kind in {"reminder", "information"} or (category.kind == "control" and category.responsibility == "other"):
+            continue
+        if category.kind == "unknown" or (category.kind == "control" and
+                (category.responsibility == "unknown" or event.all_day or re.search(r"\b(?:срок|дедлайн)\b", event.title, re.I))):
+            complete = False
+            warnings.append("Есть запись с неопределённым типом, исполнителем или интервалом исполнения; свободные окна не подтверждены.")
             continue
         if b <= a or event.timezone_assumed:
             complete = False
@@ -122,6 +136,10 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
             # Keep the least certain copy; never infer acceptance from another
             # account's response. Explicit high importance is retained separately.
             chosen = event if _confirmed(old) and not _confirmed(event) else old
+            if working_meeting(event) != working_meeting(old):
+                chosen = event if working_meeting(event) else old
+                if not _confirmed(old) or not _confirmed(event):
+                    chosen = replace(chosen, participation="UNKNOWN", event_status="TENTATIVE")
             importance = min((p for p in (old.priority, event.priority) if 1 <= p <= 9), default=0)
             copies[copy_key] = (replace(chosen, priority=importance), a, b)
         else:
@@ -129,12 +147,13 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
     active = sorted(copies.values(), key=lambda row: (row[1], row[2], row[0].uid))
     candidates = []
 
-    def recommend(kind, day, problem, action, benefit, confirm, priority=0):
+    def recommend(kind, day, problem, action, benefit, confirm, priority=0, event_ids=()):
         if len(candidates) >= 20000:
             raise ValueError("Слишком много пересечений для безопасного анализа.")
         candidates.append(dict(kind=kind, date=day.isoformat(), problem=problem,
                                action=action, benefit=benefit, confirm=confirm,
-                               explicit_priority=priority))
+                               explicit_priority=priority, event_ids=list(event_ids),
+                               private=any(r["private"] for r in classified if r["event_id"] in event_ids)))
 
     for index, (event, a, b) in enumerate(active):
         for other, c, d in active[index + 1:]:
@@ -145,24 +164,29 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
                           f"Пересечение: {plain(event.title)} / {plain(other.title)} ({max(a, c):%d.%m %H:%M}).",
                           "Согласовать перенос одной из встреч после уточнения важности и участников.",
                           "Устранить одновременные обязательства.", "Какую встречу можно перенести; переносимость неизвестна.",
-                          min((p for p in (event.priority, other.priority) if 1 <= p <= 9), default=0))
-            elif a < finish and start <= c < finish and b <= c and not event.all_day and not other.all_day:
+                          min((p for p in (event.priority, other.priority) if 1 <= p <= 9), default=0),
+                          event_ids=(event_id(event), event_id(other)))
+            elif (a < finish and start <= c < finish and b <= c and not event.all_day and not other.all_day
+                  and classify(event).kind == classify(other).kind == "meeting"):
                 recommend("break", c.date(), f"Между «{plain(event.title)}» и «{plain(other.title)}» менее {policy.break_minutes} минут.",
                           f"Согласовать перерыв не менее {policy.break_minutes} минут.",
-                          "Оставить время на переключение и переход.", "Доступность участников и время на дорогу.")
-        if not _confirmed(event):
+                          "Оставить время на переключение и переход.", "Доступность участников и время на дорогу.",
+                          event_ids=(event_id(event), event_id(other)))
+        if not _confirmed(event) and classify(event).kind == "meeting":
             recommend("confirmation", max(a, start).date(), f"Не подтверждено участие: {plain(event.title)}.",
                       "Уточнить статус встречи; пока учитывать её как занятость.",
-                      "Не планировать работу поверх предварительной встречи.", "Подтверждение организатора и ваш ответ.", event.priority)
-        if event.source_id == "mailru_2" and event.account_email.casefold() == "gpb.control@mail.ru":
+                      "Не планировать работу поверх предварительной встречи.", "Подтверждение организатора и ваш ответ.", event.priority,
+                      event_ids=(event_id(event),))
+        if classify(event).kind == "control":
             recommend("preparation", max(a, start).date(), f"Контрольный срок: {plain(event.title)}.",
                       "Уточнить готовность результата и требуемое время подготовки.",
                       "Проверить риск невыполнения срока.",
-                      "Трудоёмкость и связь с блоками подготовки неизвестны; достаточность окна не оценена.", event.priority)
+                      "Трудоёмкость и связь с блоками подготовки неизвестны; достаточность окна не оценена.", event.priority,
+                      event_ids=(event_id(event),))
         elif 1 <= event.priority <= 4:
             recommend("important", max(a, start).date(), f"Явно задана высокая важность (PRIORITY={event.priority}): {plain(event.title)}.",
                       "Проверить готовность к обязательству до его начала.", "Снизить риск срыва важной встречи.",
-                      "Объём подготовки и возможность переноса неизвестны.", event.priority)
+                      "Объём подготовки и возможность переноса неизвестны.", event.priority, event_ids=(event_id(event),))
 
     days = []
     for offset in range(7):
@@ -193,12 +217,13 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
             if occupancy >= int((work_hi - work_lo).total_seconds() / 60 * .7):
                 recommend("density", day, f"Занято {occupancy} минут рабочего дня (без двойного счёта пересечений).",
                           "Проверить возможность разгрузить день после согласования приоритетов.",
-                          "Снизить плотность встреч.", "Какие обязательства допускают перенос.")
+                          "Снизить плотность встреч.", "Какие обязательства допускают перенос.",
+                          event_ids=tuple(event_id(e) for e, _, _ in rows))
             elif complete and available and not windows:
                 recommend("fragmented", day, "Промежутки раздроблены: нет непрерывного рабочего окна от 60 минут с учётом перерывов.",
                           "Обсудить объединение коротких промежутков в один блок.", "Создать время для сосредоточенной работы.",
-                          "Возможность сдвига соседних встреч.")
-        days.append(dict(date=day.isoformat(), meetings=len(rows), work_busy_minutes=occupancy,
+                          "Возможность сдвига соседних встреч.", event_ids=tuple(event_id(e) for e, _, _ in rows))
+        days.append(dict(date=day.isoformat(), meetings=sum(classify(e).kind == "meeting" for e, _, _ in rows), work_busy_minutes=occupancy,
                          confirmed_minutes=minutes([(max(a, lo), min(b, hi)) for e, a, b in rows if _confirmed(e)]),
                          provisional_minutes=minutes([(max(a, lo), min(b, hi)) for e, a, b in rows if not _confirmed(e)]),
                          windows=windows))
@@ -208,12 +233,17 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
                                     r["date"], r["problem"]))
     if not complete:
         warnings.append("Анализ неполный. Свободное время не подтверждено; окна не предлагаются.")
-    return dict(schema=1, generated_at=now.isoformat(), first_day=first.isoformat(),
+    stats = calculate([e for e, _, _ in active], first=first, policy=policy, complete=complete, actions=scenario_actions)
+    if not stats["actions"] and any(r["kind"] in {"density", "fragmented", "conflict", "break"} for r in candidates):
+        stats = calculate([e for e, _, _ in active], first=first, policy=policy, complete=complete, actions=[],
+                          unquantified=["Для изменения нагрузки ещё не задан совместимый сценарий с конкретными интервалами."])
+    return dict(schema=2, generated_at=now.isoformat(), first_day=first.isoformat(),
                 end_exclusive=(first + timedelta(days=7)).isoformat(), timezone="Europe/Moscow",
                 complete=complete, days=days, recommendations=candidates[:5],
                 conflict_count=sum(r["kind"] == "conflict" for r in candidates),
                 issues=list(dict.fromkeys(warnings)), changes=list(dict.fromkeys(moves)),
                 significant_dates=sorted(set(dates)), events=[asdict(e) for e in observed.values()],
+                classified=classified, statistics=stats,
                 policy=dict(work_start=str(policy.work_start), work_end=str(policy.work_end),
                             minimum_minutes=policy.minimum_minutes, break_minutes=policy.break_minutes))
 
@@ -234,6 +264,8 @@ def render(report, *, forward_url=None):
     for item in report["recommendations"]:
         lines.extend([f"{item['date']}: {item['problem']}", "Действие: " + item["action"],
                       "Польза: " + item["benefit"], "Подтвердить: " + item["confirm"], ""])
+    lines.extend(scenario_lines(report))
+    lines.extend(classification_lines(report))
     lines.append("Нагрузка на семь дней (минуты подтверждённой и предварительной занятости могут пересекаться)")
     for day in report["days"]:
         work = str(day["work_busy_minutes"]) if day["work_busy_minutes"] is not None else "выходной"
@@ -248,6 +280,8 @@ def render(report, *, forward_url=None):
     body = "\n".join(lines)
     if forward_url:
         body += "\n\nОтправить по почте (адрес вводится после открытия): " + forward_url
+    if "statistics" in report:
+        body += "\n\n" + "\n".join(summary_lines(report["statistics"]))
     html = email_html(report, forward_url=forward_url)
     if not report["complete"]:
         push = "Анализ расписания неполный. Свободное время не подтверждено. Подробности — в письме."
@@ -257,7 +291,49 @@ def render(report, *, forward_url=None):
             for r in report["recommendations"][:3]) + "\nОбоснование — в письме."
     else:
         push = "По доступным данным существенных конфликтов не обнаружено. Обзор семи дней — в письме."
+    concrete = report.get("statistics", {}).get("actions", [])
+    if report["complete"] and concrete:
+        verbs = {"move": "перенести", "shorten": "сократить", "replace": "заменить письменной работой", "cancel": "отменить"}
+        push = "Конкретные варианты после согласования:\n" + "\n".join(
+            f"• {instant(a['old_start']):%d.%m}: {plain(a['title'], 65)} — {verbs[a['kind']]}: " +
+            (f"{instant(a['start']):%d.%m %H:%M}–{instant(a['end']):%d.%m %H:%M}" if "start" in a else "без замены")
+            for a in concrete[:2])
+    if "statistics" in report:
+        statistics = "\n".join(summary_lines(report["statistics"], compact=True))
+        # Reserve the statistical footer; truncate only recommendation text.
+        limit = max(0, 1024-len(statistics)-2)
+        if len(push) > limit:
+            push = push[:max(0, limit-1)].rsplit(" ", 1)[0] + "…" if limit else ""
+        push += "\n\n" + statistics
     return body, html, push[:1024]
+
+
+def scenario_lines(report):
+    lines = []
+    for action in report.get("statistics", {}).get("actions", []):
+        lines += ["", "Предлагаемый сценарий: " + plain(action["title"]),
+                  "Было: " + action["old_start"] + " — " + action["old_end"],
+                  "Предлагается: " + action.get("start", "отмена") + " — " + action.get("end", "без замены"),
+                  action.get("reason", "Требует согласования; календари не изменяются.")]
+    return lines
+
+
+def classification_lines(report):
+    labels = {"control": "Поручение", "reminder": "Напоминание", "information": "Информация", "unknown": "Требует уточнения"}
+    lines = []
+    for item in report.get("classified", []):
+        if item["kind"] in labels:
+            role = {"owner": "ваше исполнение", "other": "другой исполнитель; не занимает ваше время",
+                    "unknown": "исполнитель не определён", "none": "без личной занятости"}[item["responsibility"]]
+            lines.append(f"{labels[item['kind']]} · {item['date']} · {plain(item['title'])}: {role}. {item['reason']}")
+            if item["executors"]:
+                lines.append("Исполнители: " + ", ".join(item["executors"]))
+    result = ["", "Поручения, напоминания и информация", *lines] if lines else []
+    personal = [i for i in report.get("classified", []) if i["private"] and i["kind"] in {"meeting", "personal"}]
+    if personal:
+        result += ["", "Личные ограничения · только владельцу", *[
+            f"{i['start']} — {i['end']}: {plain(i['title'])}. Не входит в статистику рабочих встреч." for i in personal]]
+    return result
 
 
 def email_html(report, *, forward_url=None):
@@ -323,5 +399,20 @@ def email_html(report, *, forward_url=None):
                      + '" style="display:inline-block;background:' + purple + ';color:white;text-decoration:none;'
                      'padding:14px 18px;border-radius:8px">Отправить по почте</a></p>'
                      '<p style="font-size:13px;color:#62596c">Откроется просмотр отчёта перед отправкой с вашего адреса Яндекса.</p>')
+    extra = scenario_lines(report) + classification_lines(report)
+    if extra:
+        parts.append('<p>' + '<br>'.join(text(v) for v in extra) + '</p>')
+    if "statistics" in report:
+        stats = report["statistics"]
+        parts.append('<h2 style="font-size:21px">Статистика потенциального высвобождения</h2><p>' +
+                     '<br>'.join(text(v) for v in summary_lines(stats)) + '</p>')
+        if stats["complete"]:
+            parts.append('<table width="100%" cellpadding="8" style="border-collapse:collapse;font-size:14px">'
+                         '<tr style="background:#ede5f5"><th>Дата</th><th>От встреч</th><th>Чисто</th><th>Окна после изменений</th></tr>')
+            for delta, day in zip(stats["days"], stats["after"]["days"]):
+                windows = '<br>'.join(text(w["start"][11:16]+'–'+w["end"][11:16]) for w in day["windows"])
+                parts.append('<tr><td>'+text(delta["date"])+f'</td><td>{delta["meeting_minutes"]:+d} мин</td>'
+                             f'<td>{delta["net_minutes"]:+d} мин</td><td>'+(windows or 'Не предлагаются')+'</td></tr>')
+            parts.append('</table><p>Прогноз при принятии рекомендаций, не фактическая экономия.</p>')
     parts.append('</td></tr></table></td></tr></table></body></html>')
     return ''.join(parts)
