@@ -26,7 +26,8 @@ class ForwardTests(unittest.TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.now = datetime(2026,12,2,19,tzinfo=MOSCOW)
-        self.report = analyze([meeting(priority=1, title="Важная встреча <script>bad</script>")], now=self.now)
+        self.report = analyze([meeting(priority=1, title="Важная встреча <script>bad</script>",
+                                       source_id="mailru_1", account_email="infrastructure.gpb@mail.ru")], now=self.now)
         self.enterContext(patch.dict("os.environ", {}, clear=True))
         self.account = MailSettings("owner@yandex.ru", "test-password", "brusser@mail.ru")
         self.enterContext(patch.object(forwarding.MailSettings, "from_environment", return_value=self.account))
@@ -102,6 +103,31 @@ class ForwardTests(unittest.TestCase):
         self.assertNotIn("/recommendations/", message.get_body(preferencelist=("plain",)).get_content())
         self.post(); self.client.get(self.path)
         self.assertEqual(self.sender.call_count, 1)
+
+    def test_external_post_and_preview_share_redacted_report_without_private_payload(self):
+        private = meeting("private", title="Встреча SECRET_PRIVATE", description="SECRET_DESCRIPTION",
+                          attendees=(("secret-person@example.test", "SECRET_PERSON"),))
+        report = analyze([private], now=self.now)
+        with store(self.directory) as journal:
+            saved = journal.save("privacy-test", report)
+            url = forwarding.issue_url(journal, "privacy-test", now=self.now,
+                                       base_url="https://calendar.example.test", secret=SECRET)
+        path = url.removeprefix("https://calendar.example.test")
+        self.owner()
+        preview = self.client.get(path)
+        self.assertNotIn("SECRET", preview.text)
+        self.assertIn("занято", preview.text)
+        response = self.client.post(path, data=dict(csrf="csrf-value", operation="forward",
+                                    sender=self.account.username, recipient="pabs@gazprombank.ru"))
+        self.assertEqual(response.status_code, 303)
+        account, raw = self.sender.call_args.args
+        message = BytesParser(policy=policy.default).parsebytes(raw)
+        for part in ("plain", "html"):
+            text = message.get_body(preferencelist=(part,)).get_content()
+            self.assertNotIn("SECRET", text)
+            self.assertNotIn("secret-person", text)
+            self.assertIn("занято", text)
+        self.assertEqual(message["X-Schedule-Report"], saved["digest"])
 
     def test_csrf_missing_and_wrong_operation_do_not_send(self):
         self.owner()

@@ -130,11 +130,12 @@ class AnalysisTests(unittest.TestCase):
         report = analyze([event, replace(event, source_id="google")], now=NOW)
         self.assertEqual(report["days"][0]["work_busy_minutes"], 480)
         self.assertEqual(report["recommendations"][0]["kind"], "density")
-        report = analyze([meeting(priority=1, title="Важное обязательство")], now=NOW)
+        report = analyze([meeting(priority=1, title="Важное обязательство", analysis_categories=("meeting",))], now=NOW)
         self.assertEqual(report["recommendations"][0]["kind"], "important")
 
     def test_tomorrow_focus_cap_five_and_control_does_not_imply_priority_or_effort(self):
         controls = [meeting(str(i), source_id="mailru_2", account_email="gpb.control@mail.ru",
+                            analysis_categories=("control",), attendees=(("pavel.brusser@gazprombank.ru", ""),),
                             start=f"2026-12-0{3+i}T10:00:00+03:00", end=f"2026-12-0{3+i}T11:00:00+03:00") for i in range(7)]
         report = analyze(controls, now=NOW)
         self.assertEqual(len(report["recommendations"]), 5)
