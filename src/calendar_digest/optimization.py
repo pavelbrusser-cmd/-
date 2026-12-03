@@ -291,6 +291,13 @@ def render(report, *, forward_url=None):
             for r in report["recommendations"][:3]) + "\nОбоснование — в письме."
     else:
         push = "По доступным данным существенных конфликтов не обнаружено. Обзор семи дней — в письме."
+    concrete = report.get("statistics", {}).get("actions", [])
+    if report["complete"] and concrete:
+        verbs = {"move": "перенести", "shorten": "сократить", "replace": "заменить письменной работой", "cancel": "отменить"}
+        push = "Конкретные варианты после согласования:\n" + "\n".join(
+            f"• {instant(a['old_start']):%d.%m}: {plain(a['title'], 65)} — {verbs[a['kind']]}: " +
+            (f"{instant(a['start']):%d.%m %H:%M}–{instant(a['end']):%d.%m %H:%M}" if "start" in a else "без замены")
+            for a in concrete[:2])
     if "statistics" in report:
         statistics = "\n".join(summary_lines(report["statistics"], compact=True))
         # Reserve the statistical footer; truncate only recommendation text.

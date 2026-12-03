@@ -61,6 +61,12 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify(task).responsibility, "other")
         self.assertEqual(len(classify(task).executors), 2)
 
+    def test_calendar_reminder_separator_alert_prefix_and_digraphs(self):
+        self.assertEqual(classify(control("Напоминание_Конференция")).kind,"reminder")
+        event=control("!!!СШ. Результат", attendees=(OWNER,("svetlana.shelenina@gazprombank.ru","")))
+        self.assertEqual(classify(event).responsibility,"other")
+        self.assertEqual(classify(control("!!!ХХ. Результат")).responsibility,"unknown")
+
     def test_ambiguous_names_and_conflicting_description_fail_closed(self):
         task = control("СЛ. Результат", attendees=(OWNER, OTHER, ("sergey.lukin@example.test", "")))
         self.assertEqual(classify(task).responsibility, "unknown")
@@ -195,6 +201,14 @@ class ScenarioTests(unittest.TestCase):
             stats = analyze([work(description=description)], now=NOW)["statistics"]
             self.assertFalse(stats["complete"])
             self.assertIsNone(stats["net_minutes"])
+
+    def test_push_shows_actual_proposal_when_no_original_conflict(self):
+        report = analyze([work(title="Совещание проекта",description="Можно сократить встречу до 30 мин")],now=NOW)
+        push = render(report)[2]
+        self.assertIn("Совещание проекта",push)
+        self.assertIn("10:30",push)
+        self.assertIn("+30 мин",push)
+        self.assertLessEqual(len(push),1024)
 
 
 class PrivacyTests(unittest.TestCase):

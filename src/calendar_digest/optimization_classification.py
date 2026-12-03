@@ -38,6 +38,11 @@ def _latin(value):
     return "".join(_LETTERS.get(c, c) for c in value.casefold())
 
 
+def _initial(word):
+    # A Cyrillic initial may occupy several Latin letters in an email name.
+    return next((p for p in ("shch", "zh", "kh", "ts", "ch", "sh", "yu", "ya") if word.startswith(p)), word[:1])
+
+
 def _aliases(address, name):
     """Existing display names and conventional name-based email spellings only.
 
@@ -56,9 +61,9 @@ def _aliases(address, name):
     local = address.split("@")[0]
     parts = re.split(r"[._-]", local)
     if 2 <= len(parts) <= 3 and all(p.isalpha() for p in parts):
-        result.add(parts[0][0] + parts[-1][0])
+        result.add(_initial(parts[0]) + _initial(parts[-1]))
         if len(parts) == 3:
-            result.add("".join(p[0] for p in parts))
+            result.add("".join(_initial(p) for p in parts))
     # Surname followed by two initials, e.g. murashovva, gaevskiyov.
     if (local.isalpha() and len(local) >= 7 and len(parts) == 1
             and re.search(r"(?:ov|ova|ev|eva|in|ina|skiy|sky|skii|vich|enko|ko)$", local[:-2])):
@@ -70,7 +75,7 @@ def responsibility(event):
     people = {email: name for email, name in event.attendees if normalize_email(email)}
     candidates = {email: _aliases(email, name) for email, name in people.items()
                   if email not in SERVICE_ACCOUNTS | SECRETARIES}
-    prefix = _PREFIX.match(event.title)
+    prefix = _PREFIX.match(re.sub(r"^[^А-ЯЁA-Za-z0-9]+", "", event.title))
     designated = set()
     if prefix:
         for code in re.split(r"\s*[,;/]\s*", prefix[1]):
@@ -123,7 +128,7 @@ def classify(event):
         return Classification("unknown", reason="Противоречивые типы записи.", private=hidden)
     kind = next(iter(kinds), None)
     if kind is None:
-        if re.match(r"^(?:напоминание|напомнить)\b", title, re.I):
+        if re.match(r"^(?:напоминание|напомнить)(?=$|[\W_])", title, re.I):
             kind = "reminder"
         elif re.match(r"^(?:поручение|контроль|срок сдачи)\b", title, re.I):
             kind = "control"
