@@ -118,7 +118,7 @@ class ForwardTests(unittest.TestCase):
         self.assertNotIn("SECRET", preview.text)
         self.assertIn("занято", preview.text)
         response = self.client.post(path, data=dict(csrf="csrf-value", operation="forward",
-                                    sender=self.account.username, recipient="pabs@gazprombank.ru"))
+                                    sender=self.account.username, recipient="colleague@example.test"))
         self.assertEqual(response.status_code, 303)
         account, raw = self.sender.call_args.args
         message = BytesParser(policy=policy.default).parsebytes(raw)

@@ -255,3 +255,47 @@ localized unknown intervals, missing sources, residual conflicts, unknown
 replacement work, overlapping effects, action quotas, private forwarding,
 legacy rendering and bounded/escaped push/HTML. Actual delivery still needs its
 existing independent journal receipts; tests are not evidence of human receipt.
+
+## Approved secretary workflow — 4 December 2026 (schema 4)
+
+The owner approved all five requests and then narrowed external automation:
+**only the Friday reminder summary is automatic to secretaries**. SMTP remains
+`telegrampb@yandex.ru` (the subsequently mentioned `pb` was corrected by the
+owner), To `pabs@gazprombank.ru`, Cc `brusser@mail.ru`. Every new dispatch includes
+the owner's existing encrypted Pushover. Ordinary digest, birthday/control push
+and participant-email rules are unchanged.
+
+- Available windows start at 30 minutes after the existing 15-minute buffers;
+  30–59 and >=60 minute groups are disjoint. Weekday 09–19 bounds, source failure
+  conservatism and the seven-calendar-day horizon remain unchanged.
+- Classified controls/deadlines do not reserve time, including owner and
+  ambiguous executor controls. Responsibility remains metadata. Explicit
+  `work_block` / `личная работа` or a `Личная работа` / `Блок работы` title reserves
+  personal time separately. An unknown event type still blocks availability.
+- Public work-source `Save` / `Save the date` markers produce a dedicated list,
+  even for ACCEPTED invitations. `Выезд` produces tomorrow's preparation list:
+  booking, pass, address/contact and transport remain checks, not claims.
+- Daily recommendations still go automatically **to the owner only** at 19:00.
+  Morning trip preparation goes to the owner at 09:00 on the preceding calendar
+  day; an empty complete list is skipped. Both have a private forwarding button.
+- Friday 15:00: public work reminders for Saturday–next Friday plus remaining
+  Friday entries. No private iCloud/Google data. A complete empty list is stated;
+  incomplete collection produces a limitation notice, never a false empty list.
+
+Preparation windows are 08:40/14:40 (Friday only), send 09:00/15:00, fallback
++20 minutes, cutoff +30 minutes. Jobs have the existing bounded 20-minute budget
+and calendar lock. No past-day catch-up. The existing enabled optimization
+scheduler handles all three kinds; no duplicate desktop automation is created.
+
+Owner-authenticated POST to pabs sends a working copy, Cc owner and push. Merely
+opening the blank-recipient page sends nothing. Recipient-specific receipts
+protect the main envelope, copy and push independently. SMTP copies have the
+same MIME, To/Cc headers, Message-ID and report digest. Ambiguous submissions
+are never automatically retried. Private forwarding capabilities are never
+included in the shared email or Friday push. Other manually entered recipients
+keep the existing manual-forwarding contract.
+
+Schema-3 frozen reports retain `optimization_presentation_v3`; prior schemas and
+receipts are preserved. `preview-optimization --kind daily|trips|weekly` writes
+private previews without delivery. Friday previews include today plus seven days
+in one bounded parse. No new external mail is sent by preview or tests.

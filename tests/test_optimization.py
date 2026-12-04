@@ -34,7 +34,7 @@ class AnalysisTests(unittest.TestCase):
     def test_windows_only_weekdays_work_hours_and_15_minute_buffers(self):
         report = analyze([meeting()], now=NOW)
         windows = report["days"][0]["windows"]
-        self.assertEqual([(w["start"][11:16], w["end"][11:16]) for w in windows], [("11:15", "19:00")])
+        self.assertEqual([(w["start"][11:16], w["end"][11:16]) for w in windows], [("09:00", "09:45"),("11:15", "19:00")])
         self.assertEqual(report["days"][0]["work_busy_minutes"], 60)
         for day in report["days"]:
             if day["date"] in {"2026-12-05", "2026-12-06"}:
@@ -45,8 +45,7 @@ class AnalysisTests(unittest.TestCase):
         events = [meeting(end="2026-12-03T11:00:00+03:00"),
                   meeting("b", start="2026-12-03T12:30:00+03:00", end="2026-12-03T19:00:00+03:00")]
         windows = analyze(events, now=NOW)["days"][0]["windows"]
-        self.assertEqual(len(windows), 1)
-        self.assertEqual(windows[0]["minutes"], 60)
+        self.assertEqual([w["minutes"] for w in windows], [45,60])
 
     def test_event_outside_working_hours_reserves_transition_time(self):
         e = meeting(start="2026-12-03T08:00:00+03:00", end="2026-12-03T09:00:00+03:00")
@@ -142,11 +141,9 @@ class AnalysisTests(unittest.TestCase):
                             analysis_categories=("control",), attendees=(("pavel.brusser@gazprombank.ru", ""),),
                             start=f"2026-12-0{3+i}T10:00:00+03:00", end=f"2026-12-0{3+i}T11:00:00+03:00") for i in range(7)]
         report = analyze(controls, now=NOW)
-        self.assertEqual(len(report["recommendations"]), 5)
-        first = report["recommendations"][0]
-        self.assertEqual(first["date"], "2026-12-03")
-        self.assertEqual(first["explicit_priority"], 0)
-        self.assertIn("Трудоёмкость", first["confirm"])
+        self.assertEqual(report["recommendations"], [])
+        self.assertTrue(report["complete"])
+        self.assertEqual(report["statistics"]["before"]["total"]["meeting_minutes"],0)
 
     def test_fragmented_day(self):
         events = [meeting(str(h), start=f"2026-12-03T{h:02d}:00:00+03:00", end=f"2026-12-03T{h:02d}:20:00+03:00") for h in range(9, 19)]

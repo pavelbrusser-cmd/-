@@ -54,14 +54,16 @@ def _component_metadata(series):
     return components
 
 
-def select_week(resources, first_day, *, previous_resources=None, series_previous_resources=None):
+def select_week(resources, first_day, *, previous_resources=None, series_previous_resources=None, days_count=7):
     """Keep the established day selector, parsing one series for all seven days.
 
     Only one parsed current series is retained at a time; historical move
     notices keep the existing coherent-history comparison and day boundaries.
     """
     try:
-        days = [first_day + timedelta(days=offset) for offset in range(7)]
+        if type(days_count) is not int or not 1 <= days_count <= 8:
+            raise ValueError("Допустим период от одного до восьми дней.")
+        days = [first_day + timedelta(days=offset) for offset in range(days_count)]
         windows = [_day_window(day) for day in days]
         groups = _group_resources(resources)
         # Identical raw groups are validated by the current-series parser below.

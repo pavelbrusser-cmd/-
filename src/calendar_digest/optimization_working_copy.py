@@ -10,6 +10,14 @@ from .optimization import plain
 
 
 def render_working(report):
+    if report.get("notice_kind") in {"trips", "weekly"}:
+        from .secretary_reports import render_notice
+        body, html, _ = render_notice(report)
+        return body, html
+    if report.get("schema")==3:
+        from .optimization_presentation_v3 import render_plan
+        body, html, _ = render_plan(report, external=True)
+        return body, html
     if report.get("schema", 1) >= 3:
         from .optimization_presentation import render_plan
         body, html, _ = render_plan(report, external=True)

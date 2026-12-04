@@ -26,6 +26,7 @@ TEMPLATE = '''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <button type="submit">Войти</button></form>{% endif %}
 {% if body %}<p>От: <strong>{{ sender }}</strong></p>
 <p>Введите email получателя. Будет отправлена рабочая версия ниже: личные подробности исключены, ограничения времени обозначены «занято».</p>
+<p>Для pabs@gazprombank.ru письмо отправится с копией brusser@mail.ru и push владельцу. Отправка начинается только после нажатия «Отправить».</p>
 <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="operation" value="forward"><input type="hidden" name="sender" value="{{ sender }}">
 <label>Кому <input type="email" name="recipient" placeholder="Введите email получателя" autocomplete="off" maxlength="254" required></label>
@@ -98,7 +99,16 @@ def register_optimization(app, *, attempts, attempts_lock, password_digest):
                     recipient = feedback["recipient"]
                     receipt = journal.receipts(link["key"]).get(receipt_channel(recipient), {})
                     state = receipt.get("state", feedback.get("state"))
+                    if saved["report"].get("schema",0)>=4 and recipient.casefold()=="pabs@gazprombank.ru":
+                        from .secretary_automation import shared_state
+                        state=shared_state(journal,link["key"],receipt_channel(recipient))
                     message = "Получатель: " + recipient + ". " + MESSAGES.get(state, "")
+                    if saved["report"].get("schema",0)>=4 and recipient.casefold()=="pabs@gazprombank.ru":
+                        from .secretary_automation import channels
+                        states=[journal.receipts(link["key"]).get(c,{}).get("state","pending") for c in channels(receipt_channel(recipient))]
+                        labels={"accepted":"принято сервером","retry":"ожидает повторной попытки","failed":"ошибка",
+                                "uncertain":"результат неизвестен, повтор заблокирован","pending":"ожидает отправки"}
+                        message="; ".join(name+": "+labels.get(value,"отправляется") for name,value in zip(("Письмо секретарям","Копия владельцу","Push"),states))
                 return page(body=body, sender=account.username, message=message)
         except CalendarBusy:
             return page(409, message="Отчёт сейчас обрабатывается. Повторите открытие страницы немного позже.")

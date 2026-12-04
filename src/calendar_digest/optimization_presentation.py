@@ -31,7 +31,7 @@ def action_change(a):
         interval(a["start"], a["end"]) if a.get("start") else "отмена без работы взамен")
 
 
-def _metric_rows(s, external=False):
+def _metric_rows(s, external=False, share_windows=False):
     rows = []
     for label, fn in (
         ("Рабочие встречи: до → после", lambda b,a: duration(b["meeting_minutes"])+" → "+duration(a["meeting_minutes"])),
@@ -52,15 +52,19 @@ def _metric_rows(s, external=False):
             elif not valid and label.startswith("Чист"): text += " · оценённые действия; полный итог не определён"
             values.append(text)
         rows.append((label, *values))
-    if not external:
-        for label, key in (("Окна ≥60 мин: количество", "count"), ("Окна ≥60 мин: длительность", "minutes")):
+    if not external or share_windows:
+        for label, key, low, high in (("Окна 30–59 мин: количество", "count",30,60),
+                ("Окна 30–59 мин: длительность", "minutes",30,60),
+                ("Окна ≥60 мин: количество", "count",60,float("inf")),
+                ("Окна ≥60 мин: длительность", "minutes",60,float("inf"))):
             values = []
             for ds in ([s["days"][0]], s["days"]):
                 if not all(d["availability_complete"] for d in ds):
                     values.append("не определено: есть ограничения доступности")
                 else:
                     f = (lambda ws: len(ws)) if key=="count" else (lambda ws: sum(w["minutes"] for w in ws))
-                    b=sum(f(d["before_windows"]) for d in ds); a=sum(f(d["windows"]) for d in ds)
+                    b=sum(f([w for w in d["before_windows"] if low<=w["minutes"]<high]) for d in ds)
+                    a=sum(f([w for w in d["windows"] if low<=w["minutes"]<high]) for d in ds)
                     form = str if key=="count" else duration
                     values.append(form(b)+" → "+form(a)+"; прирост "+(f"{a-b:+d}" if key=="count" else duration(a-b,True)))
             rows.append((label,*values))
@@ -132,11 +136,11 @@ def render_plan(report, *, forward_url=None, external=False):
     for d in s["days"]:
         effect=duration(d["net_minutes"],True)
         if d["net_minutes"] is None: effect += " (оценённая часть "+duration(d["scoped_net_minutes"],True)+")"
-        windows=[] if external else d["windows"]
+        windows=[] if external and report.get("schema",0)<4 else d["windows"]
         window_text="; ".join(interval(w["start"],w["end"])+" · "+w["origin"] for w in windows)
-        if external: window_text="Доступность согласовать с владельцем"
+        if external and report.get("schema",0)<4: window_text="Доступность согласовать с владельцем"
         elif not window_text: window_text="выходной" if date.fromisoformat(d["date"]).weekday()>4 else "окна не предлагаются"
-        if not external and not d["availability_complete"]: window_text += "; неопределённые интервалы исключены"
+        if not d["availability_complete"]: window_text += "; неопределённые интервалы исключены"
         change="; ".join(a["title"] for a in actions if a["date"]==d["date"] or a.get("start","")[:10]==d["date"])
         if not change:
             q=next((q for q in questions if d["date"] in q.get("dates",[q["date"]])),None)
@@ -150,15 +154,21 @@ def render_plan(report, *, forward_url=None, external=False):
         lines.append(q["date"]+" · "+q["title"]+": "+q["question"]+" "+q["consequence"])
     if not questions: lines.append("Остаётся согласовать условия предложенных изменений с участниками.")
     if len(questions)>3: lines.append(f"Ещё {len(questions)-3} сгруппированных ограничений сохранены в анализе; выше — приоритетные.")
-    if external:
+    if external and report.get("schema",0)>=4:
+        lines.append("Личная занятость учтена в доступности без раскрытия подробностей.")
+    if external and report.get("schema",0)<4:
         lines += ["", "Личные подробности исключены. Ограничения доступности:"]
         for i in report["classified"]:
             if i.get("private") is True and (i["kind"] in {"meeting","personal","travel","unknown"} or
                                             (i["kind"]=="control" and i["responsibility"]!="other")):
                 lines.append(interval(i["start"],i["end"])+": занято или требует уточнения; не планировать поверх.")
+    if report.get("schema",0)>=4:
+        from .secretary_reports import operational_lines
+        for group in ("save", "trips"):
+            lines += ["", *operational_lines(report, group)]
     if forward_url: lines += ["", "Отправить по почте (поле «Кому» пустое): "+forward_url]
     lines += ["", "5. Статистика · если принять рекомендации", "Показатель | Завтра | Семь дней"]
-    metrics=_metric_rows(s,external)
+    metrics=_metric_rows(s,external,share_windows=report.get("schema",0)>=4)
     lines += [" | ".join(row) for row in metrics]
     lines += ["База: рабочие встречи; работа взамен вычтена. Личные обязательства ограничивают доступность отдельно.",
               "Окна и устранённые конфликты не прибавляются к экономии. Перекрывающиеся ежедневные прогнозы не суммируются.",
@@ -193,10 +203,16 @@ def render_plan(report, *, forward_url=None, external=False):
         footer[1]="Оценённая часть: завтра "+duration(s["days"][0]["scoped_net_minutes"],True)+"; 7 дней "+duration(s["scoped_net_minutes"],True)+". Полный итог не определён."
     if s["availability_complete"]:
         b,a=s["before"]["total"],s["after"]["total"]
-        footer += [f"Окна ≥60 мин: {b['window_count']} → {a['window_count']}; {duration(b['window_minutes'])} → {duration(a['window_minutes'])}.",
-                   f"Пересечения: {b['conflicts']} → {a['conflicts']}; короткие перерывы: {b['short_breaks']} → {a['short_breaks']}."]
+        for label,low,high in (("30–59",30,60),("≥60",60,float("inf"))):
+            old=[w for d in s["days"] for w in d["before_windows"] if low<=w["minutes"]<high]
+            new=[w for d in s["days"] for w in d["windows"] if low<=w["minutes"]<high]
+            footer.append(f"Окна {label} мин: {len(old)} → {len(new)}; {duration(sum(w['minutes'] for w in old))} → {duration(sum(w['minutes'] for w in new))}.")
+        footer.append(f"Пересечения: {b['conflicts']} → {a['conflicts']}; короткие перерывы: {b['short_breaks']} → {a['short_breaks']}.")
     else: footer.append("Доступность неполная: неопределённые интервалы исключены.")
     footer.append("Прогноз, не фактическая экономия.")
+    ops=report.get("operations",{})
+    if ops.get("save") or ops.get("trips"):
+        footer.append(f"Проверить: Save — {len(ops.get('save',[]))}; выезды завтра — {len(ops.get('trips',[]))}. Подробности в письме.")
     prefix=["План на завтра и 7 дней:"]
     for a in actions[:2]:
         prefix.append(plain(a["title"],65)+" — "+action_change(a))

@@ -87,6 +87,13 @@ def forward(journal, token, *, clock, secret, expected_sender, recipient):
     if not hmac.compare_digest(account.username.encode(), expected_sender.encode()):
         raise OptimizationError("Адрес отправителя изменился. Откройте страницу заново.")
     channel = receipt_channel(recipient)
+    if saved["report"].get("schema",0)>=4 and recipient.casefold()=="pabs@gazprombank.ru":
+        from .secretary_automation import deliver_shared,shared_state
+        def approved():
+            read_link(journal,token,now=clock(),secret=secret)
+            return True
+        deliver_shared(journal,key,clock=clock,gate=approved,prefix=channel)
+        return shared_state(journal,key,channel)
     journal.prepare_forward(key, channel)
     journal.recover(key)
     receipt = journal.receipts(key)[channel]

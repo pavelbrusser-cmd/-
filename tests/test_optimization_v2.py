@@ -5,7 +5,7 @@ from datetime import datetime
 import json
 import unittest
 
-from calendar_digest.optimization import analyze, render, MOSCOW
+from calendar_digest.optimization import analyze, render, MOSCOW, Policy
 from calendar_digest.optimization_classification import classify, WORK_CALENDAR, CONTROL_CALENDAR
 from calendar_digest.optimization_statistics import event_id
 from calendar_digest.optimization_working_copy import render_working
@@ -42,14 +42,14 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(report["statistics"]["before"]["total"]["meeting_minutes"], 60)
         self.assertEqual(report["days"][0]["work_busy_minutes"], 60)
 
-    def test_owner_without_initials_has_conflict_but_not_meeting_savings(self):
+    def test_owner_control_keeps_responsibility_without_booking_time(self):
         task = control("Подготовить результат")
         self.assertEqual(classify(task).responsibility, "owner")
         report = analyze([work(priority=1), task], now=NOW)
-        self.assertEqual(report["conflict_count"], 1)
+        self.assertEqual(report["conflict_count"], 0)
         self.assertEqual(report["statistics"]["before"]["total"]["meeting_minutes"], 60)
         self.assertEqual(report["statistics"]["net_minutes"], 0)
-        self.assertEqual(report["statistics"]["coverage"]["residual_risks"], 1)
+        self.assertEqual(report["statistics"]["coverage"]["residual_risks"], 0)
 
     def test_secretaries_both_addresses_are_not_owner(self):
         for addr in ("pab@gazprombank.ru", "pabs@gazprombank.ru"):
@@ -74,8 +74,8 @@ class ClassificationTests(unittest.TestCase):
         task = control("СЛ. Результат", description="Исполнитель: pavel.brusser@gazprombank.ru")
         self.assertEqual(classify(task).responsibility, "unknown")
         report = analyze([task], now=NOW)
-        self.assertFalse(report["complete"])
-        self.assertFalse(report["days"][0]["windows"])
+        self.assertTrue(report["complete"])
+        self.assertTrue(report["days"][0]["windows"])
         self.assertTrue(report["days"][3]["windows"])
 
     def test_missing_initials_is_not_owner_rule_for_meetings_or_reminders(self):
@@ -99,9 +99,9 @@ class ClassificationTests(unittest.TestCase):
     def test_control_deadline_is_not_a_day_of_work(self):
         task = replace(control("Подготовить результат"), start="2026-12-04", end="2026-12-05", all_day=True)
         report = analyze([task], now=NOW)
-        self.assertFalse(report["complete"])
+        self.assertTrue(report["complete"])
         self.assertEqual(report["days"][0]["work_busy_minutes"], 0)
-        self.assertEqual(report["days"][0]["windows"], [])
+        self.assertEqual(report["days"][0]["windows"][0]["minutes"], 600)
 
     def test_private_copy_does_not_erase_public_meeting_from_statistics(self):
         public = work()
@@ -130,7 +130,7 @@ class ScenarioTests(unittest.TestCase):
 
     def test_approved_example_105_gross_85_net_not_windows_plus_savings(self):
         events, actions = self.sample()
-        report = analyze(events,now=NOW,scenario_actions=actions)
+        report = analyze(events,now=NOW,scenario_actions=actions,policy=Policy(minimum_minutes=60))
         stats = report["statistics"]
         self.assertTrue(stats["complete"],stats["issues"])
         self.assertEqual((stats["meeting_minutes"],stats["net_minutes"]),(105,85))
