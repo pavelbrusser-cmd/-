@@ -27,7 +27,7 @@ class Classification:
 
     @property
     def occupies(self):
-        return self.kind in {"meeting", "personal", "unknown"} or (self.kind == "control" and self.responsibility != "other")
+        return self.kind in {"meeting", "personal", "travel", "unknown"} or (self.kind == "control" and self.responsibility != "other")
 
 
 def private(event):
@@ -112,7 +112,7 @@ def responsibility(event):
 
 def classify(event):
     labels = {str(c).casefold().strip() for c in event.analysis_categories}
-    title = event.title.strip()
+    title = re.sub(r"^[^А-ЯЁA-Za-z0-9]+", "", event.title.strip())
     hidden = private(event)
     kinds = set()
     for kind, values in {
@@ -121,6 +121,7 @@ def classify(event):
         "reminder": {"reminder", "напоминание"},
         "information": {"information", "информация"},
         "personal": {"personal", "личное", "занято"},
+        "travel": {"travel", "дорога", "выезд"},
     }.items():
         if labels & values:
             kinds.add(kind)
@@ -130,6 +131,12 @@ def classify(event):
     if kind is None:
         if re.match(r"^(?:напоминание|напомнить)(?=$|[\W_])", title, re.I):
             kind = "reminder"
+        elif re.search(r"\b(?:фитнес|тренировка|массаж|баня|отпуск|приём у врача|прием у врача)\b", title, re.I):
+            kind = "personal"
+        elif re.match(r"^(?:выезд|дорога|переезд|перел[её]т|командировка)(?=$|[\W_])", title, re.I):
+            if re.search(r"\b(?:встреча|совещание|переговоры|деловой завтрак)\b", title, re.I):
+                return Classification("unknown", reason="Нужно разделить выезд/дорогу и связанную встречу.", private=hidden)
+            kind = "travel"
         elif re.match(r"^(?:поручение|контроль|срок сдачи)\b", title, re.I):
             kind = "control"
         elif (event.source_id == "mailru_2" and event.account_email.casefold() == "gpb.control@mail.ru"

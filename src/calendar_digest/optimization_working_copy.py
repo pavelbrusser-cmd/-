@@ -10,6 +10,10 @@ from .optimization import plain
 
 
 def render_working(report):
+    if report.get("schema", 1) >= 3:
+        from .optimization_presentation import render_plan
+        body, html, _ = render_plan(report, external=True)
+        return body, html
     lines = ["Рабочие рекомендации по графику", "Период с " + report["first_day"] + " — семь календарных дней. Время московское.",
              "Рабочая версия сохранённого отчёта. Личные подробности исключены.",
              "Только рекомендации: календари не изменяются."]

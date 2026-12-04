@@ -74,6 +74,8 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
     start = datetime.combine(first, time.min, MOSCOW)
     finish = start + timedelta(days=7)
     warnings = list(issues)
+    sources_complete = complete
+    uncertain_events = []
     active = []
     observed = {}
     dates = list(significant_dates)
@@ -89,6 +91,7 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
         if prior is not None:
             if prior != event:
                 complete = False
+                sources_complete = False
                 warnings.append("Противоречивые экземпляры события; рабочие окна не определены.")
             continue
         observed[identity] = event
@@ -112,13 +115,14 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
         if category.kind == "unknown" or (category.kind == "control" and
                 (category.responsibility == "unknown" or event.all_day or re.search(r"\b(?:срок|дедлайн)\b", event.title, re.I))):
             complete = False
+            uncertain_events.append(event)
             warnings.append("Есть запись с неопределённым типом, исполнителем или интервалом исполнения; свободные окна не подтверждены.")
             continue
         if b <= a or event.timezone_assumed:
             complete = False
+            uncertain_events.append(event)
             warnings.append("Есть событие с неизвестной длительностью или часовым поясом; рабочие окна не определены.")
-            if b <= a:
-                b = datetime.combine(a.date() + timedelta(days=1), time.min, MOSCOW)
+            continue
         active.append((event, a, b))
 
     # Conservative copy coalescing: identical UID, instance, interval, title,
@@ -128,6 +132,7 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
         key = (event.uid, event.recurrence_id, event.organizer, plain(event.title))
         if key in versions and versions[key] != (a, b):
             complete = False
+            sources_complete = False
             warnings.append("Копии одного события расходятся по времени; уточните актуальную версию.")
         versions[key] = (a, b)
         copy_key = (*key, a, b)
@@ -233,11 +238,12 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
                                     r["date"], r["problem"]))
     if not complete:
         warnings.append("Анализ неполный. Свободное время не подтверждено; окна не предлагаются.")
-    stats = calculate([e for e, _, _ in active], first=first, policy=policy, complete=complete, actions=scenario_actions)
-    if not stats["actions"] and any(r["kind"] in {"density", "fragmented", "conflict", "break"} for r in candidates):
-        stats = calculate([e for e, _, _ in active], first=first, policy=policy, complete=complete, actions=[],
-                          unquantified=["Для изменения нагрузки ещё не задан совместимый сценарий с конкретными интервалами."])
-    return dict(schema=2, generated_at=now.isoformat(), first_day=first.isoformat(),
+    from .optimization_plan import build_plan
+    stats = build_plan([e for e, _, _ in active] + uncertain_events, first=first, policy=policy,
+                       sources_complete=sources_complete, actions=scenario_actions)
+    for day, scenario_day in zip(days, stats["days"]):
+        day["windows"] = scenario_day["before_windows"]
+    return dict(schema=3, generated_at=now.isoformat(), first_day=first.isoformat(),
                 end_exclusive=(first + timedelta(days=7)).isoformat(), timezone="Europe/Moscow",
                 complete=complete, days=days, recommendations=candidates[:5],
                 conflict_count=sum(r["kind"] == "conflict" for r in candidates),
@@ -253,6 +259,9 @@ def _confirmed(event):
 
 
 def render(report, *, forward_url=None):
+    if report.get("schema", 1) >= 3:
+        from .optimization_presentation import render_plan
+        return render_plan(report, forward_url=forward_url)
     heading = f"Рекомендации на {report['first_day']} и следующие шесть дней"
     lines = [heading, "Время московское. Анализ: " + report["generated_at"],
              "Только рекомендации: календари не изменяются.", ""]
