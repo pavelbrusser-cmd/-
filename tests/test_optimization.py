@@ -115,7 +115,11 @@ class AnalysisTests(unittest.TestCase):
         for event in (meeting(end="2026-12-03T10:00:00+03:00"), meeting(timezone_assumed=True)):
             report = analyze([event], now=NOW)
             self.assertFalse(report["complete"])
-            self.assertTrue(all(not d["windows"] for d in report["days"]))
+            self.assertFalse(report["days"][0]["windows"])
+            if event.timezone_assumed:
+                self.assertTrue(all(not d["windows"] for d in report["days"]))
+            else:
+                self.assertTrue(report["days"][1]["windows"])
 
     def test_moved_away_slot_does_not_consume_old_day(self):
         event = meeting(start="2026-12-04T10:00:00+03:00", end="2026-12-04T11:00:00+03:00",

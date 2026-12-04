@@ -214,3 +214,44 @@ TMPDIR=/private/tmp .venv/bin/python -m unittest discover -s tests
 возвращает `0775`. Семь существовавших проверок сохранения setgid воспроизводимо
 падают и на исходном HEAD. При запуске на macOS канонический `TMPDIR` также
 исключает различие `/var/...` и `/private/var/...` в проверках путей.
+
+## Decision report (schema 3, approved 2026-12-04)
+
+The owner-approved presentation has five blocks: tomorrow's result and decisions,
+concrete changes, seven daily rows, up to three prioritized questions, and a
+permanent statistics table. The push contains up to two actions and a protected
+statistical footer. Birthdays, unrelated tasks, participant mailboxes and change
+history remain report data and do not fill the optimization message.
+
+`optimization_plan` builds one virtual scenario. It separates meeting accounting
+from availability: unknown private intervals block those intervals, deadlines
+without effort block their whole day, and assumed zones or incomplete sources
+block all free-time claims. Independent meeting effects remain visible with
+explicit coverage. Remaining conflicts are reported rather than erasing other
+metrics. Partial effects are neither complete totals nor guaranteed lower bounds.
+All interval unions, replacement-work deductions and daily transfers are still
+computed once; out-of-horizon moves receive no saving credit.
+
+Besides explicit duration alternatives, recurring/status/conflicting meetings
+can receive a conditional duration proposal. The proposal does not assert an
+existing permission or an adequate agenda. Its conditions require agreement,
+existing materials and no additional uncounted preparation. Explicitly important,
+formal and non-shortenable meetings are protected. New times use conservatively
+verified owner windows; attendee availability is never inferred. At most three
+changes concern tomorrow and two concern other days; speculative changes with
+neither time benefit nor risk reduction are omitted. Search is bounded.
+
+Calendar membership alone does not turn fitness or travel into a meeting.
+Explicit categories take precedence. Mixed travel/meeting titles remain
+unresolved until separated; they are not optimized as independent meetings.
+No automatic calendar edits, new delivery channel, recipient default or schedule
+change is introduced. Schema 1/2 saved reports retain their existing renderers.
+Owner and working presentations consume the same saved schema-3 report; the
+working view uses source provenance to omit private titles/questions and private
+availability statistics. The recipient form remains blank.
+
+Validation includes the approved 105-minute gross / 85-minute net example,
+localized unknown intervals, missing sources, residual conflicts, unknown
+replacement work, overlapping effects, action quotas, private forwarding,
+legacy rendering and bounded/escaped push/HTML. Actual delivery still needs its
+existing independent journal receipts; tests are not evidence of human receipt.

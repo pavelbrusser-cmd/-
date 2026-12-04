@@ -48,7 +48,8 @@ class ClassificationTests(unittest.TestCase):
         report = analyze([work(priority=1), task], now=NOW)
         self.assertEqual(report["conflict_count"], 1)
         self.assertEqual(report["statistics"]["before"]["total"]["meeting_minutes"], 60)
-        self.assertIsNone(report["statistics"]["net_minutes"])
+        self.assertEqual(report["statistics"]["net_minutes"], 0)
+        self.assertEqual(report["statistics"]["coverage"]["residual_risks"], 1)
 
     def test_secretaries_both_addresses_are_not_owner(self):
         for addr in ("pab@gazprombank.ru", "pabs@gazprombank.ru"):
@@ -74,7 +75,8 @@ class ClassificationTests(unittest.TestCase):
         self.assertEqual(classify(task).responsibility, "unknown")
         report = analyze([task], now=NOW)
         self.assertFalse(report["complete"])
-        self.assertTrue(all(not d["windows"] for d in report["days"]))
+        self.assertFalse(report["days"][0]["windows"])
+        self.assertTrue(report["days"][3]["windows"])
 
     def test_missing_initials_is_not_owner_rule_for_meetings_or_reminders(self):
         self.assertEqual(classify(work(title="Обсуждение бюджета", attendees=(OWNER,))).kind, "meeting")
@@ -91,7 +93,8 @@ class ClassificationTests(unittest.TestCase):
         unknown = work(title="Неопределённая запись", source_id="google", account_email="pavel.brusser@gmail.com")
         report = analyze([unknown], now=NOW)
         self.assertFalse(report["complete"])
-        self.assertIsNone(report["statistics"]["meeting_minutes"])
+        self.assertEqual(report["statistics"]["meeting_minutes"], 0)
+        self.assertFalse(report["statistics"]["availability_complete"])
 
     def test_control_deadline_is_not_a_day_of_work(self):
         task = replace(control("Подготовить результат"), start="2026-12-04", end="2026-12-05", all_day=True)
@@ -139,7 +142,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual((stats["accepted"],stats["observed"]),(None,None))
         self.assertEqual(len(stats["days"]),7)
         body,html,push=render(report)
-        self.assertIn("+105 мин",body);self.assertIn("+85 мин",html)
+        self.assertIn("+1 ч 45 мин",body);self.assertIn("+1 ч 25 мин",html)
         self.assertLessEqual(len(push),1024)
         self.assertTrue(push.endswith("Прогноз, не фактическая экономия."))
         self.assertGreater(body.index("Статистика ·"),body.index("Предлагаемый сценарий"))
@@ -177,20 +180,22 @@ class ScenarioTests(unittest.TestCase):
         stats = analyze([work(), labelled], now=NOW)["statistics"]
         self.assertEqual(stats["before"]["total"]["net_minutes"],60)
 
-    def test_incomplete_data_has_no_windows_or_numbers_or_concrete_moves(self):
+    def test_incomplete_sources_allow_only_scoped_changes_and_no_free_time(self):
         a=work(); b=work("b",start="10:30",end="11:30")
         report=analyze([a,b],now=NOW,complete=False)
-        self.assertIsNone(report["statistics"]["before"])
+        self.assertEqual(report["statistics"]["before"]["total"]["meeting_minutes"],90)
         self.assertIsNone(report["statistics"]["net_minutes"])
-        self.assertEqual(report["statistics"]["actions"],[])
-        self.assertIn("не определено",render(report)[2])
+        self.assertTrue(all(a["kind"]!="move" for a in report["statistics"]["actions"]))
+        self.assertTrue(all(not d["windows"] for d in report["statistics"]["days"]))
+        self.assertIn("Полный итог не определён",render(report)[2])
 
     def test_actual_proposer_uses_stated_durations_and_moves_conflicts(self):
         e=work(description="Можно сократить встречу до 30 мин")
         self.assertEqual(analyze([e],now=NOW)["statistics"]["net_minutes"],30)
         e=work(description="Можно заменить встречу письменным результатом за 20 мин")
         self.assertEqual(analyze([e],now=NOW)["statistics"]["net_minutes"],40)
-        report=analyze([work(),work("b",start="10:30",end="11:30")],now=NOW)
+        # Explicitly rule out shortening so this case tests relocation alone.
+        report=analyze([work(description="Не сокращать"),work("b",start="10:30",end="11:30",description="Не сокращать")],now=NOW)
         self.assertTrue(report["statistics"]["actions"])
         # Resolving an overlap increases union occupancy; never claim an hour saved.
         self.assertEqual(report["statistics"]["net_minutes"],-30)
