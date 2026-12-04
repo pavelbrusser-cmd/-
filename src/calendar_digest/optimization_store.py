@@ -48,10 +48,10 @@ class Store:
                             (key, payload, digest))
         return self.get(key)
 
-    def freeze(self, key):
+    def freeze(self, key, channels=("email", "push")):
         with self.db:
             self.db.execute("UPDATE reports SET frozen=1 WHERE report_key=?", (key,))
-            for channel in ("email", "push"):
+            for channel in channels:
                 self.db.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?, 'pending', 0, NULL)", (key, channel))
 
     def receipts(self, key):

@@ -27,7 +27,9 @@ class Classification:
 
     @property
     def occupies(self):
-        return self.kind in {"meeting", "personal", "travel", "unknown"} or (self.kind == "control" and self.responsibility != "other")
+        # A control/deadline is not a reservation of the owner's time, even if
+        # the calendar uses DTSTART/DTEND. Explicit work blocks are personal.
+        return self.kind in {"meeting", "personal", "travel", "unknown"}
 
 
 def private(event):
@@ -120,16 +122,20 @@ def classify(event):
         "control": {"task", "control", "поручение", "контроль"},
         "reminder": {"reminder", "напоминание"},
         "information": {"information", "информация"},
-        "personal": {"personal", "личное", "занято"},
+        "personal": {"personal", "личное", "занято", "work_block", "личная работа"},
         "travel": {"travel", "дорога", "выезд"},
     }.items():
         if labels & values:
             kinds.add(kind)
+    if kinds == {"personal", "control"}:
+        kinds = {"personal"}  # Explicit reserved work, rather than a due date.
     if len(kinds) > 1:
         return Classification("unknown", reason="Противоречивые типы записи.", private=hidden)
     kind = next(iter(kinds), None)
     if kind is None:
-        if re.match(r"^(?:напоминание|напомнить)(?=$|[\W_])", title, re.I):
+        if re.match(r"^(?:личная работа|блок работы)(?=$|[\W_])", title, re.I):
+            kind = "personal"
+        elif re.match(r"^(?:напоминание|напомнить)(?=$|[\W_])", title, re.I):
             kind = "reminder"
         elif re.search(r"\b(?:фитнес|тренировка|массаж|баня|отпуск|приём у врача|прием у врача)\b", title, re.I):
             kind = "personal"

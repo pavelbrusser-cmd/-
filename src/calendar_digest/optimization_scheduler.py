@@ -22,6 +22,12 @@ MAX_JOB_SECONDS = 20 * 60
 
 def job_timeout(now):
     now = now.astimezone(MOSCOW)
+    from .secretary_automation import notice_window
+    window=notice_window(now)
+    if window:
+        _, _, _, fallback, cutoff=window
+        boundary=fallback if now<fallback else cutoff
+        return min(MAX_JOB_SECONDS,(boundary-now).total_seconds())
     if not PREPARE <= now.time() < CUTOFF:
         return 0
     # Stop slow collection at the fallback boundary, leaving ten minutes for
@@ -32,7 +38,9 @@ def job_timeout(now):
 
 def delay(now, *, busy=False):
     now = now.astimezone(MOSCOW)
-    boundaries = [datetime.combine(now.date(), value, MOSCOW) for value in (PREPARE, SEND, FALLBACK, CUTOFF)]
+    values=[wall_time(8,40),wall_time(9),wall_time(9,20),wall_time(9,30),PREPARE,SEND,FALLBACK,CUTOFF]
+    if now.weekday()==4: values += [wall_time(14,40),wall_time(15),wall_time(15,20),wall_time(15,30)]
+    boundaries = [datetime.combine(now.date(), value, MOSCOW) for value in values]
     return min([30 if busy else 300, *((b - now).total_seconds() for b in boundaries if b > now)])
 
 

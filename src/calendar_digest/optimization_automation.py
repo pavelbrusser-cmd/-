@@ -40,7 +40,7 @@ def now_utc():
     return datetime.now(timezone.utc)
 
 
-def _collect(directory, journal, *, clock):
+def _collect(directory, journal, *, clock, include_today=False):
     # The outer namespace lock prevents concurrent preview/cycle/test work. The
     # shared parent gate additionally serializes all heavy calendar operations.
     state_directory = Path(os.environ.get("DIGEST_STATE_DIR") or directory)
@@ -56,9 +56,10 @@ def _collect(directory, journal, *, clock):
         snapshot_path = Path(directory) / "optimization" / "calendar-state.json"
         old, snapshot = read_and_advance_snapshot(snapshot_path, resources)
         events, changes, dates = [], [], []
-        first = started.date() + timedelta(days=1)
+        first = started.date() + timedelta(days=0 if include_today else 1)
         for day, selection in select_week(resources, first, previous_resources=snapshot.previous,
-                                          series_previous_resources=snapshot.series_previous):
+                                          series_previous_resources=snapshot.series_previous,
+                                          days_count=8 if include_today else 7):
             events.extend(selection.events)
             for change in selection.series_changes:
                 before = ", ".join(i.start + " — " + (i.end or "?") for i in change.old_intervals) or "нет"
@@ -102,9 +103,12 @@ def _summary(journal, key):
                 deliveries=journal.receipts(key))
 
 
-def preview(directory, *, clock=now_utc):
+def preview(directory, *, clock=now_utc, kind="daily"):
+    if kind not in {"daily", "trips", "weekly"}:
+        raise OptimizationError("Неизвестный вид предпросмотра.")
     with store(directory) as journal:
-        report = _collect(directory, journal, clock=clock)
+        report = _collect(directory, journal, clock=clock, include_today=True) if kind=="weekly" else _collect(directory, journal, clock=clock)
+        if kind!="daily": report["notice_kind"]=kind
         # Content-addressed preview: test delivery can only use the exact
         # reviewed report, never a silently recollected replacement.
         from .optimization_store import encoded
@@ -113,7 +117,7 @@ def preview(directory, *, clock=now_utc):
         journal.save(key, report)
         from .optimization_forward import issue_url
         forward_url = None
-        if os.environ.get("DIGEST_ACTION_SECRET") and (os.environ.get("DIGEST_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL")):
+        if kind!="weekly" and os.environ.get("DIGEST_ACTION_SECRET") and (os.environ.get("DIGEST_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL")):
             forward_url = issue_url(journal, key, now=clock())
         root = Path(directory) / "optimization"
         body, html, push = render(report, forward_url=forward_url)
@@ -132,7 +136,8 @@ def _email(report, key, digest, settings, *, test, forward_url):
     message = EmailMessage(policy=SMTP)
     message["From"] = Address(display_name=settings.sender_name, addr_spec=settings.username)
     message["To"] = Address(addr_spec=RECIPIENT)
-    message["Subject"] = ("[Проверка] " if test else "") + "Рекомендации по графику на " + report["first_day"]
+    heading="Выезды — подготовка на " if report.get("notice_kind")=="trips" else "Рекомендации по графику на "
+    message["Subject"] = ("[Проверка] " if test else "") + heading + report["first_day"]
     message["Date"] = format_datetime(datetime.fromisoformat(report["generated_at"]))
     message["Message-ID"] = f"<optimization-{hashlib.sha256(key.encode()).hexdigest()}@{settings.username.split('@')[1]}>"
     message["X-Schedule-Report"] = digest
@@ -143,6 +148,10 @@ def _email(report, key, digest, settings, *, test, forward_url):
 
 def _deliver(journal, key, *, clock, test=False):
     from .optimization_forward import issue_url, BUTTON
+    from .secretary_automation import delivery_allowed, deliver_shared
+    report=journal.get(key)["report"]
+    if report.get("notice_kind")=="weekly":
+        return deliver_shared(journal,key,clock=clock,gate=lambda: test or delivery_allowed(report,key,clock()))
     forward_url = issue_url(journal, key, now=clock())
     journal.freeze(key)
     journal.recover(key)
@@ -152,7 +161,7 @@ def _deliver(journal, key, *, clock, test=False):
         if channel not in {"email", "push"}:
             continue  # Forwarding is exclusively an authenticated manual POST.
         now = local(clock())
-        if not test and (not SEND <= now.time() < CUTOFF or key != "daily-" + now.date().isoformat()):
+        if not test and not delivery_allowed(report,key,now):
             break
         if receipt["state"] not in {"pending", "retry"}:
             continue
@@ -164,7 +173,7 @@ def _deliver(journal, key, *, clock, test=False):
         def checkpoint():
             nonlocal submitted
             current = local(clock())
-            if not test and (not SEND <= current.time() < CUTOFF or key != "daily-" + current.date().isoformat()):
+            if not test and not delivery_allowed(report,key,current):
                 raise OptimizationError("Окно отправки закончилось.")
             journal.transition(key, channel, "submitting")
             submitted = True
@@ -221,6 +230,10 @@ def cycle(directory, *, clock=now_utc):
     if not optimization_enabled():
         return {"enabled": False, "sent": False}
     now = local(clock())
+    from .secretary_automation import notice_window, notice_cycle
+    window=notice_window(now)
+    if window:
+        return notice_cycle(directory,clock=clock,window=window)
     if not PREPARE <= now.time() < CUTOFF:
         return {"enabled": True, "activity": "outside_window"}
     key = "daily-" + now.date().isoformat()

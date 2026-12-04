@@ -68,6 +68,8 @@ def main(argv: list[str] | None = None) -> int:
     ):
         command = commands.add_parser(name, help=help_text)
         optimization_commands.append(command)
+        if name == "preview-optimization":
+            command.add_argument("--kind", choices=("daily","trips","weekly"), default="daily")
         if name == "send-optimization-test":
             command.add_argument("--report-id", required=True)
             command.add_argument("--acknowledge-preview", action="store_true", required=True)
@@ -137,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command in {"preview-optimization", "send-optimization-test", "optimization-status", "optimization-cycle"}:
             from . import optimization_automation as optimization
             if args.command == "preview-optimization":
-                result = optimization.preview(args.directory)
+                result = optimization.preview(args.directory) if args.kind=="daily" else optimization.preview(args.directory,kind=args.kind)
             elif args.command == "send-optimization-test":
                 result = optimization.send_test(args.directory, report_id=args.report_id,
                                                 acknowledge_preview=args.acknowledge_preview)

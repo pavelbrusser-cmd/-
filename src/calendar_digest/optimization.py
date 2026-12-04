@@ -17,12 +17,12 @@ MOSCOW = ZoneInfo("Europe/Moscow")
 class Policy:
     work_start: time = time(9)
     work_end: time = time(19)
-    minimum_minutes: int = 60
+    minimum_minutes: int = 30
     break_minutes: int = 15
 
     def __post_init__(self):
         if (self.work_start.tzinfo or self.work_end.tzinfo or self.work_start >= self.work_end
-                or type(self.minimum_minutes) is not int or self.minimum_minutes < 60
+                or type(self.minimum_minutes) is not int or self.minimum_minutes < 30
                 or type(self.break_minutes) is not int or self.break_minutes < 15):
             raise ValueError("Некорректные параметры рабочих окон.")
 
@@ -110,7 +110,7 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
             continue
         classified.append(dict(event_id=event_id(event), title=plain(event.title), date=a.date().isoformat(),
                                start=event.start, end=event.end, **asdict(category)))
-        if category.kind in {"reminder", "information"} or (category.kind == "control" and category.responsibility == "other"):
+        if category.kind in {"reminder", "information", "control"}:
             continue
         if category.kind == "unknown" or (category.kind == "control" and
                 (category.responsibility == "unknown" or event.all_day or re.search(r"\b(?:срок|дедлайн)\b", event.title, re.I))):
@@ -243,13 +243,15 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
                        sources_complete=sources_complete, actions=scenario_actions)
     for day, scenario_day in zip(days, stats["days"]):
         day["windows"] = scenario_day["before_windows"]
-    return dict(schema=3, generated_at=now.isoformat(), first_day=first.isoformat(),
+    from .secretary_reports import operational_items
+    return dict(schema=4, generated_at=now.isoformat(), first_day=first.isoformat(),
                 end_exclusive=(first + timedelta(days=7)).isoformat(), timezone="Europe/Moscow",
                 complete=complete, days=days, recommendations=candidates[:5],
                 conflict_count=sum(r["kind"] == "conflict" for r in candidates),
                 issues=list(dict.fromkeys(warnings)), changes=list(dict.fromkeys(moves)),
                 significant_dates=sorted(set(dates)), events=[asdict(e) for e in observed.values()],
                 classified=classified, statistics=stats,
+                operations=operational_items(list(observed.values()), first, now=now),
                 policy=dict(work_start=str(policy.work_start), work_end=str(policy.work_end),
                             minimum_minutes=policy.minimum_minutes, break_minutes=policy.break_minutes))
 
@@ -259,6 +261,12 @@ def _confirmed(event):
 
 
 def render(report, *, forward_url=None):
+    if report.get("notice_kind") in {"trips", "weekly"}:
+        from .secretary_reports import render_notice
+        return render_notice(report, forward_url=forward_url)
+    if report.get("schema")==3:
+        from .optimization_presentation_v3 import render_plan
+        return render_plan(report, forward_url=forward_url)
     if report.get("schema", 1) >= 3:
         from .optimization_presentation import render_plan
         return render_plan(report, forward_url=forward_url)
