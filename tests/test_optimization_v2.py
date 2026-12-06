@@ -125,16 +125,16 @@ class ScenarioTests(unittest.TestCase):
         for uid, kind, day, begin, end in [("4-0","shorten",4,"09:00","10:00"),("4-2","move",7,"12:00","13:00"),
                                            ("8-0","replace",8,"09:00","09:20"),("9-0","shorten",9,"09:00","09:45")]:
             e = next(e for e in events if e.uid==uid)
-            actions.append(dict(event_id=event_id(e),kind=kind,start=f"2026-12-{day:02d}T{begin}:00+03:00",end=f"2026-12-{day:02d}T{end}:00+03:00"))
+            actions.append(dict(event_id=event_id(e),kind=kind,preparation_minutes=0,start=f"2026-12-{day:02d}T{begin}:00+03:00",end=f"2026-12-{day:02d}T{end}:00+03:00"))
         return events, actions
 
-    def test_approved_example_105_gross_85_net_not_windows_plus_savings(self):
+    def test_meeting_shortening_buffers_and_move_redistribution_are_distinct(self):
         events, actions = self.sample()
         report = analyze(events,now=NOW,scenario_actions=actions,policy=Policy(minimum_minutes=60))
         stats = report["statistics"]
         self.assertTrue(stats["complete"],stats["issues"])
-        self.assertEqual((stats["meeting_minutes"],stats["net_minutes"]),(105,85))
-        self.assertEqual([d["net_minutes"] for d in stats["days"]],[90,0,0,-60,40,15,0])
+        self.assertEqual((stats["meeting_minutes"],stats["net_minutes"]),(105,55))
+        self.assertEqual([d["net_minutes"] for d in stats["days"]],[0,0,0,0,40,15,0])
         self.assertEqual(stats["before"]["total"]["window_minutes"],1485)
         self.assertEqual(stats["after"]["total"]["window_minutes"],1555)
         self.assertEqual(stats["moved_minutes"],60)
@@ -142,10 +142,10 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual((stats["accepted"],stats["observed"]),(None,None))
         self.assertEqual(len(stats["days"]),7)
         body,html,push=render(report)
-        self.assertIn("+1 ч 45 мин",body);self.assertIn("+1 ч 25 мин",html)
+        self.assertIn("+55 мин",body);self.assertIn("+55 мин",html)
         self.assertLessEqual(len(push),1024)
         self.assertTrue(push.endswith("Прогноз, не фактическая экономия."))
-        self.assertGreater(body.index("Статистика ·"),body.index("Предлагаемый сценарий"))
+        self.assertGreater(body.index("3. Статистика"),body.index("2. Что изменить"))
 
     def test_transfer_between_days_zero_and_evening_not_savings(self):
         event=work()
@@ -154,7 +154,8 @@ class ScenarioTests(unittest.TestCase):
                         end=f"2026-12-{day:02d}T{int(hour)+1}:00:00+03:00")
             stats=analyze([event],now=NOW,scenario_actions=[action])["statistics"]
             self.assertEqual(stats["net_minutes"],0)
-            if day==4:self.assertEqual(stats["work_net_minutes"],60)
+            self.assertEqual(stats["work_net_minutes"],0)
+            if day==7:self.assertEqual(stats["redistribution"][0]["availability_delta"],90)
 
     def test_export_is_not_credited_unknown_replacement_and_alternatives(self):
         event=work()
@@ -190,15 +191,15 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("Полный итог не определён",render(report)[2])
 
     def test_actual_proposer_uses_stated_durations_and_moves_conflicts(self):
-        e=work(description="Можно сократить встречу до 30 мин")
+        e=work(description="Можно сократить встречу до 30 мин без дополнительной подготовки")
         self.assertEqual(analyze([e],now=NOW)["statistics"]["net_minutes"],30)
         e=work(description="Можно заменить встречу письменным результатом за 20 мин")
         self.assertEqual(analyze([e],now=NOW)["statistics"]["net_minutes"],40)
         # Explicitly rule out shortening so this case tests relocation alone.
         report=analyze([work(description="Не сокращать"),work("b",start="10:30",end="11:30",description="Не сокращать")],now=NOW)
         self.assertTrue(report["statistics"]["actions"])
-        # Resolving an overlap increases union occupancy; never claim an hour saved.
-        self.assertEqual(report["statistics"]["net_minutes"],-30)
+        # Resolving an overlap is relocation, never weekly time saved.
+        self.assertEqual(report["statistics"]["net_minutes"],0)
 
     def test_unknown_workload_and_exclusive_alternatives_are_not_zero_savings(self):
         for description in ("Можно заменить встречу письменным результатом",
@@ -208,7 +209,7 @@ class ScenarioTests(unittest.TestCase):
             self.assertIsNone(stats["net_minutes"])
 
     def test_push_shows_actual_proposal_when_no_original_conflict(self):
-        report = analyze([work(title="Совещание проекта",description="Можно сократить встречу до 30 мин")],now=NOW)
+        report = analyze([work(title="Совещание проекта",description="Можно сократить встречу до 30 мин без дополнительной подготовки")],now=NOW)
         push = render(report)[2]
         self.assertIn("Совещание проекта",push)
         self.assertIn("10:30",push)
@@ -220,7 +221,7 @@ class PrivacyTests(unittest.TestCase):
     def test_working_copy_allows_public_but_leaks_no_private_narrative(self):
         private=work("private",source_id="google",title="Встреча SECRET_TITLE",description="SECRET_DESCRIPTION",
                      location="SECRET_LOCATION",attendees=(("secret-person@example.test","SECRET_NAME"),))
-        public=work("work",start="11:00",end="12:00",priority=1,title="Встреча PUBLIC")
+        public=work("work",start="11:00",end="12:00",priority=1,title="Встреча PUBLIC",description="Можно сократить встречу до 30 мин без дополнительной подготовки")
         report=analyze([private,public],now=NOW)
         report["changes"].append("SECRET_HISTORY")
         report["significant_dates"].append("SECRET_BIRTHDAY")
@@ -231,7 +232,8 @@ class PrivacyTests(unittest.TestCase):
             self.assertNotIn(marker,body);self.assertNotIn(marker,html)
         self.assertIn("PUBLIC",body);self.assertIn("занято",body)
         self.assertEqual(json.dumps(report,ensure_ascii=False,sort_keys=True),before)
-        self.assertIn("SECRET_TITLE",render(report)[0])
+        from calendar_digest.optimization_concise import details
+        self.assertIn("SECRET_TITLE",details(report)[0])
 
     def test_legacy_and_missing_provenance_never_forward_freeform_text(self):
         report=analyze([work()],now=NOW)

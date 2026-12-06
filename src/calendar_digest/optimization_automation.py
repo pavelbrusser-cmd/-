@@ -127,6 +127,10 @@ def preview(directory, *, clock=now_utc, kind="daily"):
                  "push": root / f"{key}-push.txt", "json": root / f"{key}.json"}
         for kind, content in (("text", body), ("html", html), ("push", push), ("json", encoded(report))):
             write_private(paths[kind], content)
+        if report.get("schema",0)>=5 and not report.get("notice_kind"):
+            from .optimization_concise import details
+            paths["details"] = root / f"{key}-details.html"
+            write_private(paths["details"], details(report)[1])
         return {**_summary(journal, key), "forward_button_ready": bool(forward_url),
                 "files": {kind: str(path) for kind, path in paths.items()}}
 
@@ -143,6 +147,8 @@ def _email(report, key, digest, settings, *, test, forward_url):
     message["X-Schedule-Report"] = digest
     message.set_content(body, charset="utf-8")
     message.add_alternative(html, subtype="html", charset="utf-8")
+    from .optimization_concise import attach_details
+    attach_details(message, report)
     return message.as_bytes()
 
 

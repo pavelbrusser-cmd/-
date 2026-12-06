@@ -110,7 +110,9 @@ def deliver_shared(journal,key,*,clock,gate,prefix=None):
                     from .secretary_reports import render_notice
                     push=render_notice(report)[2]
                 else:
-                    from .optimization_presentation import render_plan
+                    from .optimization_concise import render_plan
+                    if report.get("schema",0)<5:
+                        from .optimization_presentation_v4 import render_plan
                     push=render_plan(report,external=True)[2]
                 send_notification(PushoverSettings.from_environment(),
                     title=notification_title("optimization","Сводка секретарям"),message=push,
@@ -129,7 +131,11 @@ def deliver_shared(journal,key,*,clock,gate,prefix=None):
                 message["Message-ID"]=f"<secretary-{identity}@yandex.ru>"
                 message["X-Schedule-Report"]=saved["digest"]
                 message.set_content(body,charset="utf-8");message.add_alternative(html,subtype="html",charset="utf-8")
+                from .optimization_concise import attach_details
+                attach_details(message, report, external=True)
                 message.set_boundary("secretary-"+identity)
+                for n, part in enumerate(list(message.walk())[1:], start=1):
+                    if part.is_multipart(): part.set_boundary("secretary-"+identity+"-"+str(n))
                 submit_message(account,message.as_bytes(),before_data=checkpoint)
         except (SMTPDeliveryUncertain,PushUncertain):
             journal.transition(key,channel,"uncertain")

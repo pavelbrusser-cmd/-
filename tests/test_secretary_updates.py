@@ -26,9 +26,11 @@ class ListsAndWindows(unittest.TestCase):
         r=analyze(events,now=NOW)
         self.assertEqual(r["days"][0]["windows"][0]["minutes"],30)
         body,html,push=render(r)
-        self.assertIn("Окна 30–59 мин: количество | 1 → 1",body)
-        self.assertIn("Окна ≥60 мин: количество | 1 → 1",body)
-        self.assertIn("Окна 30–59 мин",push)
+        from calendar_digest.optimization_concise import details
+        appendix=details(r)[0]
+        self.assertIn("До 30–59 мин: 1",appendix)
+        self.assertIn("После ≥60 мин: 1",appendix)
+        self.assertIn("Новые/увеличенные окна: 30–59 мин — 0",body)
         self.assertEqual(r["statistics"]["net_minutes"],0)
         r=analyze([events[0],replace(events[1],start="2026-12-04T10:59:00+03:00")],now=NOW)
         self.assertTrue(all(w["minutes"]>=30 for w in r["days"][0]["windows"]))
@@ -57,8 +59,11 @@ class ListsAndWindows(unittest.TestCase):
         self.assertEqual({k:len(v) for k,v in ops.items()},{"save":1,"trips":1,"reminders":1,"urgent":0})
         for output in render_working(r):
             self.assertNotIn("PRIVATE",output)
-            self.assertIn("бронь",output);self.assertIn("Save",output)
-        self.assertIn("выезды завтра — 1",render(r)[2])
+            self.assertIn("Save",output)
+        from calendar_digest.optimization_concise import details
+        for output in details(r,external=True):
+            self.assertIn("бронь",output);self.assertNotIn("PRIVATE",output)
+        self.assertIn("Организация отдельно: Save 1; выезды завтра 1",render(r)[0])
         self.assertFalse(marked("unsaved","Save"))
 
     def test_weekly_includes_remaining_friday_and_seven_days_not_past_or_private(self):
