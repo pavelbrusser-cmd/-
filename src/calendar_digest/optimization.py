@@ -241,10 +241,13 @@ def analyze(events, *, now, complete=True, issues=(), changes=(), significant_da
     from .optimization_plan import build_plan
     stats = build_plan([e for e, _, _ in active] + uncertain_events, first=first, policy=policy,
                        sources_complete=sources_complete, actions=scenario_actions)
+    from .optimization_positive import publication
+    published = publication([e for e, _, _ in active] + uncertain_events, first=first, policy=policy,
+                            sources_complete=sources_complete, actions=scenario_actions)
     for day, scenario_day in zip(days, stats["days"]):
         day["windows"] = scenario_day["before_windows"]
     from .secretary_reports import operational_items
-    return dict(schema=5, generated_at=now.isoformat(), first_day=first.isoformat(),
+    return dict(schema=6, generated_at=now.isoformat(), first_day=first.isoformat(), publication=published,
                 end_exclusive=(first + timedelta(days=7)).isoformat(), timezone="Europe/Moscow",
                 complete=complete, days=days, recommendations=candidates[:5],
                 conflict_count=sum(r["kind"] == "conflict" for r in candidates),
@@ -264,6 +267,9 @@ def render(report, *, forward_url=None):
     if report.get("notice_kind") in {"trips", "weekly"}:
         from .secretary_reports import render_notice
         return render_notice(report, forward_url=forward_url)
+    if report.get("schema",0)>=6:
+        from .optimization_positive_presentation import render_plan
+        return render_plan(report, forward_url=forward_url)
     if report.get("schema",0)>=5:
         from .optimization_concise import render_plan
         return render_plan(report, forward_url=forward_url)

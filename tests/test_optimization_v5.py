@@ -26,7 +26,7 @@ class ActualFreeTimeTests(unittest.TestCase):
         self.assertEqual((x['nominal_minutes'],x['week_net_minutes'],x['overlap_minutes_removed']),(30,0,30))
         self.assertEqual(s['net_minutes'],0)
         self.assertEqual(s['days'][0]['changed_windows'],[])
-        self.assertIn('свободно 0 мин',render(r)[0])
+        self.assertEqual(render(r), ('', '', ''))
 
     def test_personal_occupancy_also_prevents_fake_saving(self):
         a=work();b=work('private',source_id='icloud',title='PRIVATE',start='10:30',end='12:00',analysis_categories=('personal',))
@@ -133,10 +133,10 @@ class ConciseDeliveryTests(unittest.TestCase):
 
     def test_short_mail_and_complete_separate_attachment(self):
         r=self.report();body,html,push=render(r,forward_url='https://example.test/owner')
-        self.assertEqual(r['schema'],5);self.assertLess(len(body.split()),250)
-        self.assertIn('+30 мин',push);self.assertLessEqual(len(push),1024)
-        self.assertNotIn('Плотность',body);self.assertIn('Плотность',details(r)[0])
-        self.assertIn('3. Статистика',body);self.assertIn('Отправить по почте',html)
+        self.assertEqual(r['schema'],6);self.assertLess(len(body.split()),250)
+        self.assertIn('30 мин',push);self.assertLessEqual(len(push),1024)
+        self.assertNotIn('Плотность',body);self.assertNotIn('Плотность',details(r)[0])
+        self.assertIn('Потенциал при принятии',body);self.assertIn('Отправить по почте',html)
         self.assertEqual(len(r['statistics']['actions']),1)
 
     def test_all_mail_paths_attach_same_report_and_redact_external(self):

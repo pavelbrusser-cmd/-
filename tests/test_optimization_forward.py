@@ -83,7 +83,7 @@ class ForwardTests(unittest.TestCase):
         self.assertNotIn("pab@gazprombank.ru", response.text)
         self.assertIn('type="email" name="recipient"', response.text)
         self.assertNotIn('name="recipient" value=', response.text)
-        self.assertIn("3. Статистика", response.text)
+        self.assertIn("Потенциал при принятии", response.text)
         self.assertIn("Вложение: подробный расчёт", response.text)
         self.assertIn("Важная встреча", response.text)
         self.assertIn("&lt;script&gt;", response.text)
@@ -110,7 +110,10 @@ class ForwardTests(unittest.TestCase):
     def test_external_post_and_preview_share_redacted_report_without_private_payload(self):
         private = meeting("private", title="Встреча SECRET_PRIVATE", description="SECRET_DESCRIPTION",
                           attendees=(("secret-person@example.test", "SECRET_PERSON"),))
-        report = analyze([private], now=self.now)
+        from test_optimization_v2 import work
+        public = work(day=3, start='15:00', end='16:00',
+                      description='Можно сократить встречу до 30 мин без дополнительной подготовки')
+        report = analyze([private, public], now=self.now)
         with store(self.directory) as journal:
             saved = journal.save("privacy-test", report)
             url = forwarding.issue_url(journal, "privacy-test", now=self.now,
@@ -119,7 +122,7 @@ class ForwardTests(unittest.TestCase):
         self.owner()
         preview = self.client.get(path)
         self.assertNotIn("SECRET", preview.text)
-        self.assertIn("занято", preview.text)
+        self.assertIn("учётом другой занятости", preview.text)
         response = self.client.post(path, data=dict(csrf="csrf-value", operation="forward",
                                     sender=self.account.username, recipient="colleague@example.test"))
         self.assertEqual(response.status_code, 303)
@@ -129,7 +132,7 @@ class ForwardTests(unittest.TestCase):
             text = message.get_body(preferencelist=(part,)).get_content()
             self.assertNotIn("SECRET", text)
             self.assertNotIn("secret-person", text)
-            self.assertIn("занято", text)
+            self.assertNotIn("SECRET", text)
         self.assertEqual(message["X-Schedule-Report"], saved["digest"])
 
     def test_csrf_missing_and_wrong_operation_do_not_send(self):

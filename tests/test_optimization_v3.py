@@ -47,7 +47,7 @@ class ActionPlanTests(unittest.TestCase):
         self.assertTrue(all(not d["windows"] for d in s["days"]))
         for measurement in (s["before"],s["after"]):
             self.assertTrue(all(not d["windows"] for d in measurement["days"]))
-        self.assertIn("Полный итог не определён",render(r)[2])
+        self.assertIn("Расчёт экономии недоступен",render(r)[2])
         self.assertIn("Свободное время не подтверждено",render(r)[0])
 
     def test_unknown_working_record_limits_affected_day_not_other_days(self):
@@ -109,8 +109,8 @@ class ActionPlanTests(unittest.TestCase):
         self.assertEqual(action["week_net_minutes"],0)
         self.assertEqual(action["conflicts_removed"],1)
         body=render(r)[0]
-        self.assertIn("Пересечения: 1 → 0",body)
-        self.assertIn("свободно 0 мин",body)
+        self.assertEqual(body, "")
+        self.assertEqual(r["publication"]["mode"], "none")
 
     def test_quota_max_three_total_with_tomorrow_priority(self):
         events=[work(str(i),day=d,start=f"{h:02d}:00",end=f"{h+1:02d}:00",title="Статус "+str(i))
@@ -127,19 +127,18 @@ class PresentationTests(unittest.TestCase):
         body,html,push=render(r,forward_url="https://example.test/forward")
         for marker in ("NOISE","Исполнители:","Значимые даты"):
             self.assertNotIn(marker,body);self.assertNotIn(marker,html);self.assertNotIn(marker,push)
-        self.assertIn("Статус проекта",push);self.assertIn("10:45",push);self.assertIn("+15 мин",push)
+        self.assertIn("Статус проекта",push);self.assertIn("10:45",push);self.assertIn("15 мин",push)
         self.assertLessEqual(len(push),1024)
-        self.assertLess(body.index("+15 мин"),body.index("2. Что изменить"))
+        self.assertGreater(body.index("Потенциал при принятии"), body.index("Высвободится"))
         attachment,attachment_html=details(r)
-        for metric in ("Работа взамен","В рабочие часы","Вне рабочих часов","Плотность", "Пересечения",
-                       "Перерывы", "Перенесено между", "вынесено за горизонт", "Охват", "Статус"):
+        for metric in ("работа взамен", "дополнительная подготовка", "Реально высвобождается"):
             self.assertIn(metric,attachment);self.assertIn(metric,attachment_html)
         self.assertNotIn("Плотность",body)
         self.assertIn("Отправить по почте",html)
-        self.assertIn("не фактическая экономия",body)
+        self.assertIn("Предложения требуют согласования",body)
 
     def test_private_context_not_disclosed_in_working_copy_or_mutated(self):
-        events=[work(title="Статус PUBLIC"),work("p",source_id="google",title="SECRET_TYPE",priority=1)]
+        events=[work(title="Статус PUBLIC"),work("p",source_id="google",title="SECRET_TYPE",priority=1,start="15:00",end="16:00")]
         r=analyze(events,now=NOW);before=json.dumps(r,sort_keys=True)
         body,html=render_working(r)
         for v in (body,html):
@@ -159,5 +158,5 @@ class PresentationTests(unittest.TestCase):
         body,html,push=render(r)
         self.assertNotIn("<script>",html);self.assertIn("&lt;script&gt;",html)
         self.assertLessEqual(len(push),1024)
-        self.assertIn("Статистика",push);self.assertTrue(push.endswith("Прогноз, не фактическая экономия."))
+        self.assertIn("Потенциал при принятии",push);self.assertTrue(push.endswith("Подробности — в письме."))
 

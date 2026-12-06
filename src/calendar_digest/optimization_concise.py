@@ -88,6 +88,9 @@ def render_plan(report, *, forward_url=None, external=False):
 
 
 def details(report, *, external=False):
+    if report.get('schema',0)>=6:
+        from .optimization_positive_presentation import details as positive_details
+        return positive_details(report, external=external)
     s=report['statistics'];actions,questions=visible(report,external)
     lines=['Подробный расчёт · '+report['first_day'],'Один сценарий на семь дней. Переносы, пересечения и окна не суммируются с экономией.']
     lines+=['Чистый потенциал: '+duration(s['net_minutes'],True),
@@ -128,4 +131,5 @@ def details(report, *, external=False):
 def attach_details(message, report, *, external=False):
     if report.get('schema',0)<5 or report.get('notice_kind'): return
     _,html=details(report,external=external)
-    message.add_attachment(html.encode('utf-8'),maintype='text',subtype='html',filename='schedule-details.html')
+    if html:
+        message.add_attachment(html.encode('utf-8'),maintype='text',subtype='html',filename='schedule-details.html')

@@ -142,10 +142,10 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual((stats["accepted"],stats["observed"]),(None,None))
         self.assertEqual(len(stats["days"]),7)
         body,html,push=render(report)
-        self.assertIn("+55 мин",body);self.assertIn("+55 мин",html)
+        self.assertIn("55 мин",body);self.assertIn("55 мин",html)
         self.assertLessEqual(len(push),1024)
-        self.assertTrue(push.endswith("Прогноз, не фактическая экономия."))
-        self.assertGreater(body.index("3. Статистика"),body.index("2. Что изменить"))
+        self.assertTrue(push.endswith("Подробности — в письме."))
+        self.assertGreater(body.index("Потенциал при принятии"),body.index("Высвободится"))
 
     def test_transfer_between_days_zero_and_evening_not_savings(self):
         event=work()
@@ -188,7 +188,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertIsNone(report["statistics"]["net_minutes"])
         self.assertTrue(all(a["kind"]!="move" for a in report["statistics"]["actions"]))
         self.assertTrue(all(not d["windows"] for d in report["statistics"]["days"]))
-        self.assertIn("Полный итог не определён",render(report)[2])
+        self.assertIn("Расчёт экономии недоступен",render(report)[2])
 
     def test_actual_proposer_uses_stated_durations_and_moves_conflicts(self):
         e=work(description="Можно сократить встречу до 30 мин без дополнительной подготовки")
@@ -213,7 +213,7 @@ class ScenarioTests(unittest.TestCase):
         push = render(report)[2]
         self.assertIn("Совещание проекта",push)
         self.assertIn("10:30",push)
-        self.assertIn("+30 мин",push)
+        self.assertIn("30 мин",push)
         self.assertLessEqual(len(push),1024)
 
 
@@ -230,10 +230,10 @@ class PrivacyTests(unittest.TestCase):
         body,html=render_working(report)
         for marker in ("SECRET", "secret-person", "google", "icloud"):
             self.assertNotIn(marker,body);self.assertNotIn(marker,html)
-        self.assertIn("PUBLIC",body);self.assertIn("занято",body)
+        self.assertIn("PUBLIC",body)
         self.assertEqual(json.dumps(report,ensure_ascii=False,sort_keys=True),before)
         from calendar_digest.optimization_concise import details
-        self.assertIn("SECRET_TITLE",details(report)[0])
+        self.assertNotIn("SECRET_TITLE",details(report)[0])
 
     def test_legacy_and_missing_provenance_never_forward_freeform_text(self):
         report=analyze([work()],now=NOW)

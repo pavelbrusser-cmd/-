@@ -28,9 +28,8 @@ class ListsAndWindows(unittest.TestCase):
         body,html,push=render(r)
         from calendar_digest.optimization_concise import details
         appendix=details(r)[0]
-        self.assertIn("До 30–59 мин: 1",appendix)
-        self.assertIn("После ≥60 мин: 1",appendix)
-        self.assertIn("Новые/увеличенные окна: 30–59 мин — 0",body)
+        self.assertEqual(appendix, "")
+        self.assertEqual((body, html, push), ("", "", ""))
         self.assertEqual(r["statistics"]["net_minutes"],0)
         r=analyze([events[0],replace(events[1],start="2026-12-04T10:59:00+03:00")],now=NOW)
         self.assertTrue(all(w["minutes"]>=30 for w in r["days"][0]["windows"]))
@@ -59,11 +58,11 @@ class ListsAndWindows(unittest.TestCase):
         self.assertEqual({k:len(v) for k,v in ops.items()},{"save":1,"trips":1,"reminders":1,"urgent":0})
         for output in render_working(r):
             self.assertNotIn("PRIVATE",output)
-            self.assertIn("Save",output)
+            self.assertEqual(output, "")
         from calendar_digest.optimization_concise import details
         for output in details(r,external=True):
-            self.assertIn("бронь",output);self.assertNotIn("PRIVATE",output)
-        self.assertIn("Организация отдельно: Save 1; выезды завтра 1",render(r)[0])
+            self.assertEqual(output, "")
+        self.assertEqual(render(r), ("", "", ""))
         self.assertFalse(marked("unsaved","Save"))
 
     def test_weekly_includes_remaining_friday_and_seven_days_not_past_or_private(self):
@@ -213,7 +212,7 @@ class DeliveryTests(unittest.TestCase):
         self.emails.assert_not_called()
 
     def test_manual_secretary_dispatch_requires_authenticated_caller_gate_and_dedupes(self):
-        r=self.report();secret="x"*32
+        r=analyze([work(day=5,description="Можно сократить встречу до 30 мин без дополнительной подготовки")],now=self.now);secret="x"*32
         with store(self.root) as journal:
             journal.save("manual",r)
             url=forward.issue_url(journal,"manual",now=self.now,base_url="https://calendar.example.test",secret=secret)
@@ -224,11 +223,15 @@ class DeliveryTests(unittest.TestCase):
                 self.assertEqual(forward.forward(journal,token,clock=lambda:self.now,secret=secret,expected_sender=shared.SENDER,recipient=shared.TO),"accepted")
             self.assertEqual(self.emails.call_count,2);self.assertEqual(self.push.call_count,1)
 
+            self.assertIn("Потенциал при принятии",self.push.call_args.kwargs["message"])
+            self.assertNotIn("недельная экономия 0",self.push.call_args.kwargs["message"])
+
     def test_owner_page_requires_post_and_csrf_for_new_shared_dispatch(self):
         from calendar_digest.action_web import create_app
         secret="x"*32
         with store(self.root) as journal:
-            journal.save("web-manual",self.report())
+            journal.save("web-manual",analyze([work(day=5,
+                description="Можно сократить встречу до 30 мин без дополнительной подготовки")],now=self.now))
             url=forward.issue_url(journal,"web-manual",now=self.now,base_url="https://calendar.example.test",secret=secret)
         path=url.removeprefix("https://calendar.example.test")
         client=create_app(dict(TESTING=True,STATE_DIR=str(self.root),SECRET_KEY=secret,

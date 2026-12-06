@@ -98,6 +98,24 @@ class Store:
             self.db.execute("UPDATE reports SET frozen=1 WHERE report_key=?", (key,))
             self.db.execute("INSERT OR IGNORE INTO receipts VALUES (?, ?, 'pending', 0, NULL)", (key, channel))
 
+    def reset_analysis_alert(self):
+        with self.db:
+            self.db.execute("DELETE FROM analysis_alerts")
+
+    def analysis_alert_seen(self, channel, key):
+        row = self.db.execute("SELECT report_key FROM analysis_alerts WHERE channel=?", (channel,)).fetchone()
+        if not row or row[0] == key:
+            return False
+        self.recover(row[0])
+        return self.receipts(row[0]).get(channel, {}).get("state") in {"accepted", "uncertain", "submitting"}
+
+    def track_analysis_alert(self, channel, key):
+        # Record the receipt reference before transport. A restart can inspect
+        # its durable submission intent even if the final receipt write failed.
+        with self.db:
+            self.db.execute("INSERT INTO analysis_alerts VALUES (?, ?) ON CONFLICT(channel) "
+                            "DO UPDATE SET report_key=excluded.report_key", (channel, key))
+
 
 @contextmanager
 def store(directory: Path):
@@ -121,6 +139,7 @@ def store(directory: Path):
                   report_key TEXT NOT NULL, channel TEXT NOT NULL, state TEXT NOT NULL,
                   attempts INTEGER NOT NULL, retry_at TEXT, PRIMARY KEY(report_key,channel));
                 CREATE TABLE IF NOT EXISTS cache (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS analysis_alerts (channel TEXT PRIMARY KEY, report_key TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS forward_links (
                   id TEXT PRIMARY KEY, report_key TEXT NOT NULL, digest TEXT NOT NULL, expires_at TEXT NOT NULL,
                   UNIQUE(report_key,digest));

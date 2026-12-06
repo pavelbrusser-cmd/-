@@ -111,7 +111,9 @@ def deliver_shared(journal,key,*,clock,gate,prefix=None):
                     push=render_notice(report)[2]
                 else:
                     from .optimization_concise import render_plan
-                    if report.get("schema",0)<5:
+                    if report.get("schema",0)>=6:
+                        from .optimization_positive_presentation import render_plan
+                    elif report.get("schema",0)<5:
                         from .optimization_presentation_v4 import render_plan
                     push=render_plan(report,external=True)[2]
                 send_notification(PushoverSettings.from_environment(),

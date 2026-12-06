@@ -14,6 +14,10 @@ def render_working(report):
         from .secretary_reports import render_notice
         body, html, _ = render_notice(report)
         return body, html
+    if report.get("schema",0)>=6:
+        from .optimization_positive_presentation import render_plan
+        body, html, _ = render_plan(report, external=True)
+        return body, html
     if report.get("schema",0)>=5:
         from .optimization_concise import render_plan
         body, html, _ = render_plan(report, external=True)
