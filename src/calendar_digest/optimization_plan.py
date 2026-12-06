@@ -67,7 +67,7 @@ def build_plan(events, *, first, policy, sources_complete=True, actions=None):
     for raw in proposed:
         key = raw.get("event_id")
         e = index.get(key)
-        if e is None or not working_meeting(e) or key in duplicates:
+        if e is None or not working_meeting(e) or classify(e).provisional or key in duplicates:
             errors.append("Для одной встречи заданы несовместимые варианты или неизвестная встреча.")
             if e: unknown_action_dates.update(affected(instant(e.start), instant(e.end)))
             continue
@@ -180,7 +180,7 @@ def build_plan(events, *, first, policy, sources_complete=True, actions=None):
                                 consequence="Свободное время не подтверждено; показана только известная часть графика."))
     if remaining:
         errors.append("В сценарии остаются пересечения или короткие перерывы; их устранение не включено в экономию.")
-    return dict(complete=numeric_complete, status="conditional" if numeric_complete else "partial",
+    result = dict(complete=numeric_complete, status="conditional" if numeric_complete else "partial",
                 accepted=None, observed=None, sources_complete=sources_complete,
                 meeting_complete=meeting_complete, availability_complete=availability_complete,
                 before=before, after=after, days=rows, actions=records, questions=questions,
@@ -191,6 +191,8 @@ def build_plan(events, *, first, policy, sources_complete=True, actions=None):
                 coverage=dict(working_meetings=sum(working_meeting(e) for e in known), actions=len(records),
                               unresolved=len(uncertainty), residual_risks=len(remaining)),
                 snapshot_basis="one_report_seven_unique_dates")
+    from .optimization_effects import finalize
+    return finalize(result, known, blockers, first, policy)
 
 
 def _risks(events, first, policy):
@@ -227,13 +229,13 @@ def _propose(events, blockers, first, policy, sources_complete):
 
     def allowed(e):
         d = instant(e.start).date().isoformat()
-        return sum(a["date"] == tomorrow for a in actions)<3 if d==tomorrow else sum(a["date"]!=tomorrow for a in actions)<2
+        return len(actions)<3 and (d==tomorrow or sum(a["date"]!=tomorrow for a in actions)<2)
 
     ordered = sorted(events, key=lambda e: (instant(e.start).date()!=first, event_id(e) not in risky,
                      bool(1 <= e.priority <= 4), bool(e.original_start), e.participation=="ACCEPTED",
                      -(e.priority if 1<=e.priority<=9 else 0), e.start, event_id(e)))
     for e in ordered:
-        if not working_meeting(e) or not allowed(e): continue
+        if not working_meeting(e) or classify(e).provisional or not allowed(e): continue
         if re.search(r"(?:не|нельзя)\s+(?:сокращать|переносить|менять)", e.description, re.I): continue
         a, b = instant(e.start), instant(e.end)
         duration = int((b-a).total_seconds()/60)
@@ -247,14 +249,7 @@ def _propose(events, blockers, first, policy, sources_complete):
             condition = "Согласовать письменный результат вместо участия; подтвердить указанную трудоёмкость."
         elif short and 0 < int(short[1]) < duration:
             target = int(short[1]); reason = "В описании указан допустимый вариант длительности."
-            condition = "Подтвердить новую длительность и достаточность повестки; дополнительная работа не требуется."
-        elif (not re.search(r"(?:можно|допустимо)\s+(?:сократить|заменить|отменить)", e.description, re.I)
-              and not 1<=e.priority<=4 and 45<=duration<=120
-              and not re.search(r"совет директоров|правлени|комитет|собеседован|при[её]м|встреча у", e.title, re.I)
-              and (event_id(e) in risky or e.recurring or re.search(r"статус|обсужден|#(?:weekly|monthly|biweekly)", e.title, re.I))):
-            target = 30 if duration==45 else 45 if duration<=60 else duration-30
-            reason = "Условный вариант сокращения; достаточность повестки ещё не подтверждена."
-            condition = "Оставить одно решение и разногласия; использовать уже готовые материалы. Проверить повестку и согласовать. Если нужна новая подготовка, сначала оценить её время."
+            condition = "Подтвердить новую длительность, достаточность повестки и трудоёмкость подготовки."
         else: continue
         end = a+timedelta(minutes=target)
         changed = replace(e, end=end.isoformat(),
@@ -265,7 +260,8 @@ def _propose(events, blockers, first, policy, sources_complete):
         if (trial["net_minutes"]>=base["net_minutes"] and trial["conflicts"]>=base["conflicts"]
                 and trial["short_breaks"]>=base["short_breaks"]):
             continue
-        action = dict(event_id=event_id(e), kind=kind, start=e.start, end=end.isoformat(),
+        prep = 0 if kind == "replace" or re.search(r"без дополнительной (?:подготовки|работы)",e.description,re.I) else None
+        action = dict(event_id=event_id(e), kind=kind, preparation_minutes=prep, start=e.start, end=end.isoformat(),
                       date=a.date().isoformat(), reason=reason, condition=condition)
         actions.append(action); used.add(event_id(e))
         scenario[event_id(e)] = changed
@@ -275,7 +271,7 @@ def _propose(events, blockers, first, policy, sources_complete):
     evaluations = 0
     for e in ordered:
         key = event_id(e)
-        if not working_meeting(e) or key in used or not allowed(e) or 1<=e.priority<=4: continue
+        if not working_meeting(e) or classify(e).provisional or key in used or not allowed(e) or 1<=e.priority<=4: continue
         if re.search(r"(?:не|нельзя)\s+(?:переносить|менять)", e.description, re.I): continue
         if key not in {k for r in _risks(list(scenario.values()), first, policy) for k in r["event_ids"]}: continue
         baseline = measure(list(scenario.values()), first, policy)["total"]

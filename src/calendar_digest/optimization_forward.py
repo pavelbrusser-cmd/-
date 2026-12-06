@@ -112,6 +112,8 @@ def forward(journal, token, *, clock, secret, expected_sender, recipient):
     message["X-Schedule-Report"] = saved["digest"]
     message.set_content(body, charset="utf-8")
     message.add_alternative(html, subtype="html", charset="utf-8")
+    from .optimization_concise import attach_details
+    attach_details(message, saved["report"], external=True)
     journal.transition(key, channel, "sending", attempt=True)
 
     def checkpoint():

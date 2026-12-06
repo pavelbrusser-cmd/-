@@ -30,7 +30,7 @@ TEMPLATE = '''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="operation" value="forward"><input type="hidden" name="sender" value="{{ sender }}">
 <label>Кому <input type="email" name="recipient" placeholder="Введите email получателя" autocomplete="off" maxlength="254" required></label>
-<button type="submit">Отправить</button></form><pre>{{ body }}</pre>{% endif %}
+<button type="submit">Отправить</button></form><pre>{{ body }}</pre>{% if attachment %}<details><summary>Вложение: подробный расчёт</summary><pre>{{ attachment }}</pre></details>{% endif %}{% endif %}
 </main></body></html>'''
 
 MESSAGES = {
@@ -79,6 +79,10 @@ def register_optimization(app, *, attempts, attempts_lock, password_digest):
                 link, saved = read_link(journal, token, now=clock(), secret=app.config["SECRET_KEY"])
                 account = settings()
                 body, _ = render_working(saved["report"])
+                attachment = None
+                if saved["report"].get("schema",0)>=5 and not saved["report"].get("notice_kind"):
+                    from .optimization_concise import details
+                    attachment = details(saved["report"], external=True)[0]
                 # The namespace lock excludes any live sender. Recover only
                 # interrupted receipts; opening the page never dispatches mail.
                 journal.recover(link["key"])
@@ -90,7 +94,7 @@ def register_optimization(app, *, attempts, attempts_lock, password_digest):
                         state = forward(journal, token, clock=clock, secret=app.config["SECRET_KEY"],
                                         expected_sender=request.form.get("sender", ""), recipient=recipient)
                     except OptimizationError as error:
-                        return page(400, body=body, sender=account.username, message=str(error))
+                        return page(400, body=body, attachment=attachment, sender=account.username, message=str(error))
                     session["optimization_feedback"] = dict(key=link["key"], recipient=recipient, state=state)
                     return redirect(request.path, code=303)
                 feedback = session.get("optimization_feedback", {})
@@ -109,7 +113,7 @@ def register_optimization(app, *, attempts, attempts_lock, password_digest):
                         labels={"accepted":"принято сервером","retry":"ожидает повторной попытки","failed":"ошибка",
                                 "uncertain":"результат неизвестен, повтор заблокирован","pending":"ожидает отправки"}
                         message="; ".join(name+": "+labels.get(value,"отправляется") for name,value in zip(("Письмо секретарям","Копия владельцу","Push"),states))
-                return page(body=body, sender=account.username, message=message)
+                return page(body=body, attachment=attachment, sender=account.username, message=message)
         except CalendarBusy:
             return page(409, message="Отчёт сейчас обрабатывается. Повторите открытие страницы немного позже.")
         except (OptimizationError, SMTPDeliveryError) as error:

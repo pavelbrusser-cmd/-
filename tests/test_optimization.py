@@ -154,13 +154,14 @@ class AnalysisTests(unittest.TestCase):
         report = analyze([meeting(title='<script>alert(1)</script>' + "Я" * 5000, priority=1)], now=NOW)
         body, html, push = render(report)
         self.assertNotIn("<script>", html)
-        self.assertIn("&lt;script&gt;", html)
+        from calendar_digest.optimization_concise import details
+        self.assertIn("&lt;script&gt;", details(report)[1])
         self.assertLessEqual(len(push), 1024)
 
     def test_empty_complete_report_has_honest_summary(self):
         body, _, push = render(analyze([], now=NOW))
         self.assertIn("По доступным данным", push)
-        self.assertIn("2026-12-09", body)
+        self.assertIn("09.12", body)
 
     def test_analysis_metadata_does_not_change_digest_contract(self):
         source = resource(ical_event("x", "DTSTART:20261203T070000Z", "DURATION:PT1H",

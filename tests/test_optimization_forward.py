@@ -27,6 +27,7 @@ class ForwardTests(unittest.TestCase):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.now = datetime(2026,12,2,19,tzinfo=MOSCOW)
         self.report = analyze([meeting(priority=1, title="Важная встреча <script>bad</script>",
+                                       description="Можно сократить встречу до 30 мин без дополнительной подготовки",
                                        source_id="mailru_1", account_email="infrastructure.gpb@mail.ru")], now=self.now)
         self.enterContext(patch.dict("os.environ", {}, clear=True))
         self.account = MailSettings("owner@yandex.ru", "test-password", "brusser@mail.ru")
@@ -82,6 +83,8 @@ class ForwardTests(unittest.TestCase):
         self.assertNotIn("pab@gazprombank.ru", response.text)
         self.assertIn('type="email" name="recipient"', response.text)
         self.assertNotIn('name="recipient" value=', response.text)
+        self.assertIn("3. Статистика", response.text)
+        self.assertIn("Вложение: подробный расчёт", response.text)
         self.assertIn("Важная встреча", response.text)
         self.assertIn("&lt;script&gt;", response.text)
         self.assertNotIn("<script>", response.text)

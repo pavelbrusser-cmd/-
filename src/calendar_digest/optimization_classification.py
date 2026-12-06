@@ -24,6 +24,8 @@ class Classification:
     executors: tuple[str, ...] = ()
     reason: str = ""
     private: bool = False
+    provisional: bool = False
+    offsite: bool = False
 
     @property
     def occupies(self):
@@ -116,6 +118,23 @@ def classify(event):
     labels = {str(c).casefold().strip() for c in event.analysis_categories}
     title = re.sub(r"^[^А-ЯЁA-Za-z0-9]+", "", event.title.strip())
     hidden = private(event)
+    provisional = bool(re.search(r"(?<![^\W_])save(?![^\W_])", title, re.I))
+    offsite = bool(re.search(r"(?<![^\W_])выезд(?![^\W_])", title, re.I))
+    # Save/location are orthogonal markers, including before a reminder title.
+    semantic_title = re.sub(r"^(?:(?:save|выезд)[\W_]*)+", "", title, flags=re.I)
+    # Operational prefixes describe the record, even in a meeting calendar.
+    # Conflicting explicit labels fail closed instead of creating fake meetings.
+    marker = None
+    if re.match(r"^(?:напоминание|напомнить)(?=$|[\W_])", semantic_title, re.I):
+        marker = "reminder"
+    elif re.match(r"^(?:поручение|контроль|срок сдачи)(?=$|[\W_])", semantic_title, re.I):
+        marker = "control"
+    elif re.match(r"^(?:подготовить|организовать|забронировать|проверить бронь|оформить пропуск)(?=$|[\W_])", semantic_title, re.I):
+        marker = "information"
+    elif re.match(r"^(?:повестка|бронирование|подготовка|организация)(?=$|[\W_])", semantic_title, re.I):
+        marker = "unknown"
+    if marker == "information" and event.source_id == "mailru_2" and event.calendar_id == CONTROL_CALENDAR:
+        marker = "control"
     kinds = set()
     for kind, values in {
         "meeting": {"meeting", "встреча", "совещание"},
@@ -132,17 +151,22 @@ def classify(event):
     if len(kinds) > 1:
         return Classification("unknown", reason="Противоречивые типы записи.", private=hidden)
     kind = next(iter(kinds), None)
+    if marker and kind != "personal":
+        kind = marker if kind in {None, marker, "meeting"} else "unknown"
     if kind is None:
         if re.match(r"^(?:личная работа|блок работы)(?=$|[\W_])", title, re.I):
             kind = "personal"
         elif re.match(r"^(?:напоминание|напомнить)(?=$|[\W_])", title, re.I):
             kind = "reminder"
-        elif re.search(r"\b(?:фитнес|тренировка|массаж|баня|отпуск|приём у врача|прием у врача)\b", title, re.I):
+        elif re.match(r"^(?:коперник\s+)?(?:фитнес|тренировка|массаж|баня|отпуск|приём у врача|прием у врача)(?=$|[\W_])", title, re.I):
             kind = "personal"
         elif re.match(r"^(?:выезд|дорога|переезд|перел[её]т|командировка)(?=$|[\W_])", title, re.I):
-            if re.search(r"\b(?:встреча|совещание|переговоры|деловой завтрак)\b", title, re.I):
-                return Classification("unknown", reason="Нужно разделить выезд/дорогу и связанную встречу.", private=hidden)
-            kind = "travel"
+            if offsite and re.search(r"\b(?:встреча|совещание|переговоры|заседание|деловой завтрак|завтрак)\b", title, re.I):
+                kind = "meeting"
+            elif re.match(r"^выезд\s*[.)_:—–-]*\s*$", title, re.I) or not offsite:
+                kind = "travel"
+            else:
+                kind = "unknown"  # An offsite event is not automatically driving.
         elif re.match(r"^(?:поручение|контроль|срок сдачи)\b", title, re.I):
             kind = "control"
         elif (event.source_id == "mailru_2" and event.account_email.casefold() == "gpb.control@mail.ru"
@@ -150,7 +174,8 @@ def classify(event):
             kind = "control"
         elif (event.source_id == "mailru_1" and event.account_email.casefold() == "infrastructure.gpb@mail.ru"
               and event.calendar_id == WORK_CALENDAR):
-            kind = "meeting"
+            kind = ("meeting" if re.search(r"\b(?:встреча|совещание|переговоры|созвон|видеоконференция|заседание|комитет|конференция|совет директоров|деловой завтрак|обсуждение)\b|^(?:ОС|РКС)\b", title, re.I)
+                    else "unknown")
         elif re.search(r"\b(?:встреча|совещание|переговоры|созвон|видеоконференция)\b", title, re.I):
             kind = "meeting"
         elif re.match(r"^(?:командировка|отпуск|личное|приём у врача|прием у врача)\b", title, re.I):
@@ -160,7 +185,8 @@ def classify(event):
     if kind == "control":
         role, executors, reason = responsibility(event)
         return Classification(kind, role, executors, reason, hidden)
-    return Classification(kind, reason="Тип записи требует уточнения." if kind == "unknown" else "", private=hidden)
+    return Classification(kind, reason="Тип записи требует уточнения." if kind == "unknown" else "",
+                          private=hidden, provisional=provisional, offsite=offsite)
 
 
 def working_meeting(event, classification=None):
