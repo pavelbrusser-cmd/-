@@ -151,7 +151,9 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(report["recommendations"][0]["kind"], "fragmented")
 
     def test_content_is_escaped_and_push_is_bounded(self):
-        report = analyze([meeting(title='<script>alert(1)</script>' + "Я" * 5000, priority=1)], now=NOW)
+        from test_optimization_v2 import work
+        report = analyze([work(day=3, title='Встреча <script>alert(1)</script>' + "Я" * 5000,
+            description="Можно сократить встречу до 30 мин без дополнительной подготовки")], now=NOW)
         body, html, push = render(report)
         self.assertNotIn("<script>", html)
         from calendar_digest.optimization_concise import details
@@ -160,8 +162,7 @@ class AnalysisTests(unittest.TestCase):
 
     def test_empty_complete_report_has_honest_summary(self):
         body, _, push = render(analyze([], now=NOW))
-        self.assertIn("По доступным данным", push)
-        self.assertIn("09.12", body)
+        self.assertEqual((body, push), ("", ""))
 
     def test_analysis_metadata_does_not_change_digest_contract(self):
         source = resource(ical_event("x", "DTSTART:20261203T070000Z", "DURATION:PT1H",

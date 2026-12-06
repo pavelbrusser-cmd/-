@@ -13,7 +13,8 @@ from .optimization_classification import classify, working_meeting
 from .optimization_statistics import event_id, measure
 
 
-def build_plan(events, *, first, policy, sources_complete=True, actions=None):
+def build_plan(events, *, first, policy, sources_complete=True, actions=None,
+               selected_only=False, savings_only=False):
     from .optimization import instant, MOSCOW, plain
     lo = datetime.combine(first, time.min, MOSCOW)
     hi = lo + timedelta(days=7)
@@ -58,7 +59,8 @@ def build_plan(events, *, first, policy, sources_complete=True, actions=None):
     before = measure(known, first, policy)
     original_risks = _risks(known, first, policy)
     index = {event_id(e): e for e in known}
-    proposed = _propose(known, blockers, first, policy, sources_complete) if actions is None else list(actions)
+    proposed = _propose(known, blockers, first, policy, sources_complete,
+                        savings_only=savings_only) if actions is None else list(actions)
     duplicates = {k for k, n in Counter(a.get("event_id") for a in proposed).items() if n > 1}
     projected = dict(index)
     records, errors = [], []
@@ -121,7 +123,7 @@ def build_plan(events, *, first, policy, sources_complete=True, actions=None):
     # A missing replacement estimate is a question, not assumed zero work.
     used = {a["event_id"] for a in records}
     for e in known:
-        if (working_meeting(e) and event_id(e) not in used and
+        if (not selected_only and working_meeting(e) and event_id(e) not in used and
                 re.search(r"(?:можно|допустимо)\s+(?:заменить|отменить|сократить)", e.description, re.I)):
             questions.append(question(e, "Какой вариант выбрать и сколько займёт работа взамен?",
                                       "Этот вариант не включён в рассчитанный сценарий.", "scenario"))
@@ -218,7 +220,7 @@ def _risks(events, first, policy):
     return result
 
 
-def _propose(events, blockers, first, policy, sources_complete):
+def _propose(events, blockers, first, policy, sources_complete, *, savings_only=False):
     from .optimization import instant
     if len(events)+len(blockers) > 200: return []
     scenario = {event_id(e): e for e in events}
@@ -229,7 +231,7 @@ def _propose(events, blockers, first, policy, sources_complete):
 
     def allowed(e):
         d = instant(e.start).date().isoformat()
-        return len(actions)<3 and (d==tomorrow or sum(a["date"]!=tomorrow for a in actions)<2)
+        return savings_only or (len(actions)<3 and (d==tomorrow or sum(a["date"]!=tomorrow for a in actions)<2))
 
     ordered = sorted(events, key=lambda e: (instant(e.start).date()!=first, event_id(e) not in risky,
                      bool(1 <= e.priority <= 4), bool(e.original_start), e.participation=="ACCEPTED",
@@ -267,7 +269,7 @@ def _propose(events, blockers, first, policy, sources_complete):
         scenario[event_id(e)] = changed
 
     # New times are proposed only in conservatively verified owner windows.
-    if not sources_complete: return actions
+    if savings_only or not sources_complete: return actions
     evaluations = 0
     for e in ordered:
         key = event_id(e)

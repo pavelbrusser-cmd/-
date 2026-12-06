@@ -81,6 +81,9 @@ def settings(recipient=None):
 
 def forward(journal, token, *, clock, secret, expected_sender, recipient):
     link, saved = read_link(journal, token, now=clock(), secret=secret)
+    from .optimization_positive import disposition
+    if disposition(saved["report"]) in {"none", "incomplete"}:
+        raise OptimizationError("Нет обоснованных рекомендаций с положительной экономией для пересылки.")
     key = link["key"]
     recipient = normalize_recipient(recipient)
     account = settings(recipient)
@@ -105,7 +108,11 @@ def forward(journal, token, *, clock, secret, expected_sender, recipient):
     message = EmailMessage(policy=SMTP)
     message["From"] = Address(display_name=account.sender_name, addr_spec=account.username)
     message["To"] = Address(addr_spec=recipient)
-    message["Subject"] = "Рекомендации по графику на " + saved["report"]["first_day"]
+    title = "Рекомендации по графику на " + saved["report"]["first_day"]
+    if saved["report"].get("schema",0)>=6 and not saved["report"].get("notice_kind"):
+        from .optimization_positive_presentation import subject
+        title = subject(saved["report"])
+    message["Subject"] = title
     message["Date"] = format_datetime(local(clock()))
     identity = hashlib.sha256((key + ":" + recipient.casefold()).encode()).hexdigest()
     message["Message-ID"] = f"<recommendations-forward-{identity}@{account.username.split('@')[1]}>"

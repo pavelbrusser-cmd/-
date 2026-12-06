@@ -96,7 +96,9 @@ def _fresh(report, now):
 
 def _summary(journal, key):
     saved = journal.get(key)
+    from .optimization_positive import disposition
     return dict(report_id=key, prepared=saved is not None,
+                disposition=disposition(saved["report"]) if saved else None,
                 complete=saved["report"]["complete"] if saved else None,
                 frozen=saved["frozen"] if saved else False,
                 digest=saved["digest"] if saved else None,
@@ -117,7 +119,8 @@ def preview(directory, *, clock=now_utc, kind="daily"):
         journal.save(key, report)
         from .optimization_forward import issue_url
         forward_url = None
-        if kind!="weekly" and os.environ.get("DIGEST_ACTION_SECRET") and (os.environ.get("DIGEST_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL")):
+        from .optimization_positive import disposition
+        if disposition(report) not in {"none", "incomplete"} and kind!="weekly" and os.environ.get("DIGEST_ACTION_SECRET") and (os.environ.get("DIGEST_PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL")):
             forward_url = issue_url(journal, key, now=clock())
         root = Path(directory) / "optimization"
         body, html, push = render(report, forward_url=forward_url)
@@ -129,8 +132,10 @@ def preview(directory, *, clock=now_utc, kind="daily"):
             write_private(paths[kind], content)
         if report.get("schema",0)>=5 and not report.get("notice_kind"):
             from .optimization_concise import details
-            paths["details"] = root / f"{key}-details.html"
-            write_private(paths["details"], details(report)[1])
+            detail_html = details(report)[1]
+            if detail_html:
+                paths["details"] = root / f"{key}-details.html"
+                write_private(paths["details"], detail_html)
         return {**_summary(journal, key), "forward_button_ready": bool(forward_url),
                 "files": {kind: str(path) for kind, path in paths.items()}}
 
@@ -141,7 +146,11 @@ def _email(report, key, digest, settings, *, test, forward_url):
     message["From"] = Address(display_name=settings.sender_name, addr_spec=settings.username)
     message["To"] = Address(addr_spec=RECIPIENT)
     heading="Выезды — подготовка на " if report.get("notice_kind")=="trips" else "Рекомендации по графику на "
-    message["Subject"] = ("[Проверка] " if test else "") + heading + report["first_day"]
+    title = heading + report["first_day"]
+    if report.get("schema", 0)>=6 and not report.get("notice_kind"):
+        from .optimization_positive_presentation import subject
+        title = subject(report)
+    message["Subject"] = ("[Проверка] " if test else "") + title
     message["Date"] = format_datetime(datetime.fromisoformat(report["generated_at"]))
     message["Message-ID"] = f"<optimization-{hashlib.sha256(key.encode()).hexdigest()}@{settings.username.split('@')[1]}>"
     message["X-Schedule-Report"] = digest
@@ -158,11 +167,24 @@ def _deliver(journal, key, *, clock, test=False):
     report=journal.get(key)["report"]
     if report.get("notice_kind")=="weekly":
         return deliver_shared(journal,key,clock=clock,gate=lambda: test or delivery_allowed(report,key,clock()))
-    forward_url = issue_url(journal, key, now=clock())
+    from .optimization_positive import disposition
+    mode = disposition(report)
+    if mode == "none":
+        journal.freeze(key)
+        journal.recover(key)
+        for channel, receipt in journal.receipts(key).items():
+            if channel in {"email", "push"} and receipt["state"] in {"pending", "retry"}:
+                journal.transition(key, channel, "suppressed_zero")
+        if not test:
+            journal.reset_analysis_alert()
+        return _summary(journal, key)
+    forward_url = None if mode == "incomplete" else issue_url(journal, key, now=clock())
     journal.freeze(key)
     journal.recover(key)
     saved = journal.get(key)
     report = saved["report"]
+    if mode == "positive" and not test:
+        journal.reset_analysis_alert()
     for channel, receipt in journal.receipts(key).items():
         if channel not in {"email", "push"}:
             continue  # Forwarding is exclusively an authenticated manual POST.
@@ -173,6 +195,11 @@ def _deliver(journal, key, *, clock, test=False):
             continue
         if receipt["retry_at"] and now < local(datetime.fromisoformat(receipt["retry_at"])):
             continue
+        if mode == "incomplete" and not test:
+            if journal.analysis_alert_seen(channel, key):
+                journal.transition(key, channel, "suppressed_duplicate")
+                continue
+            journal.track_analysis_alert(channel, key)
         journal.transition(key, channel, "sending", attempt=True)
         submitted = False
 
@@ -192,8 +219,9 @@ def _deliver(journal, key, *, clock, test=False):
             else:
                 settings = PushoverSettings.from_environment()
                 _, _, message = render(report)
-                send_notification(settings, title=notification_title("optimization", "Рекомендации по графику", test=test),
-                                  message=message, url=forward_url, url_title=BUTTON, before_send=checkpoint)
+                title = "Расчёт экономии недоступен" if mode == "incomplete" else "Рекомендации по графику"
+                send_notification(settings, title=notification_title("optimization", title, test=test),
+                                  message=message, url=forward_url, url_title=BUTTON if forward_url else None, before_send=checkpoint)
         except (SMTPDeliveryUncertain, PushUncertain):
             journal.transition(key, channel, "uncertain")
         except (SMTPDeliveryError, PushError) as error:

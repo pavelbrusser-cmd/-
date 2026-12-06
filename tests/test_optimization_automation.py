@@ -1,6 +1,6 @@
 """Delivery failure boundaries, restart recovery, scheduling and read-only integration."""
 
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from email import policy
 from email.parser import BytesParser
@@ -39,7 +39,11 @@ class AutomationTests(unittest.TestCase):
         return self.now
 
     def report(self, *args, **kwargs):
-        report = analyze([meeting()], now=self.now)
+        from test_optimization_v2 import work
+        start = (self.now + timedelta(days=1)).replace(hour=10, minute=0).isoformat()
+        end = (self.now + timedelta(days=1)).replace(hour=11, minute=0).isoformat()
+        report = analyze([replace(work(description="Можно сократить встречу до 30 мин без дополнительной подготовки"),
+            start=start, end=end)], now=self.now)
         report["collected_at"] = self.now.isoformat()
         return report
 
@@ -49,8 +53,11 @@ class AutomationTests(unittest.TestCase):
 
     def accept_push(self, settings, *, title, message, before_send, url, url_title):
         self.assertTrue(title.startswith("🟣"))
-        self.assertIn("/recommendations/", url)
-        self.assertEqual("Отправить по почте", url_title)
+        if url is not None:
+            self.assertIn("/recommendations/", url)
+            self.assertEqual("Отправить по почте", url_title)
+        else:
+            self.assertIsNone(url_title)
         before_send()
 
     def cycle(self):
