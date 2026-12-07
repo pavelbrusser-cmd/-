@@ -6,6 +6,8 @@ Only Friday dispatch is automatic to secretaries. Other dispatches require the
 existing owner-authenticated POST, never opening a link or a scheduler tick.
 """
 
+from .email_encoding import serialize_message
+
 from dataclasses import replace
 from datetime import datetime, time, timedelta
 from email.headerregistry import Address
@@ -138,7 +140,7 @@ def deliver_shared(journal,key,*,clock,gate,prefix=None):
                 message.set_boundary("secretary-"+identity)
                 for n, part in enumerate(list(message.walk())[1:], start=1):
                     if part.is_multipart(): part.set_boundary("secretary-"+identity+"-"+str(n))
-                submit_message(account,message.as_bytes(),before_data=checkpoint)
+                submit_message(account,serialize_message(message),before_data=checkpoint)
         except (SMTPDeliveryUncertain,PushUncertain):
             journal.transition(key,channel,"uncertain")
         except (SMTPDeliveryError,PushError) as error:

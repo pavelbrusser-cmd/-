@@ -1,5 +1,7 @@
 """Isolated preview, preparation and delivery of one immutable evening report."""
 
+from .email_encoding import serialize_message
+
 from dataclasses import asdict, replace
 from datetime import datetime, time, timedelta, timezone
 from email.headerregistry import Address
@@ -158,7 +160,7 @@ def _email(report, key, digest, settings, *, test, forward_url):
     message.add_alternative(html, subtype="html", charset="utf-8")
     from .optimization_concise import attach_details
     attach_details(message, report)
-    return message.as_bytes()
+    return serialize_message(message)
 
 
 def _deliver(journal, key, *, clock, test=False):

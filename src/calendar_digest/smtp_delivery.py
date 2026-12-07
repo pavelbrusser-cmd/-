@@ -7,6 +7,8 @@ automatic retry: the relay may already have accepted the message.
 
 from __future__ import annotations
 
+from .email_encoding import serialize_message
+
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from email.headerregistry import Address
@@ -281,7 +283,7 @@ def make_message(day: date, events: Iterable[DigestEvent], html: str, settings: 
     message.set_content(_plain_text(day, events, test=test, series_changes=series_changes),
                         charset="utf-8", cte="quoted-printable")
     message.add_alternative(html, subtype="html", charset="utf-8", cte="quoted-printable")
-    return message.as_bytes()
+    return serialize_message(message)
 
 
 def submit_message(settings: MailSettings, message_bytes: bytes, *, before_data: Callable[[], None]) -> None:
@@ -293,6 +295,11 @@ def submit_message(settings: MailSettings, message_bytes: bytes, *, before_data:
     """
     if not isinstance(message_bytes, bytes) or not message_bytes:
         raise SMTPDeliveryError("Для отправки требуется готовое MIME-письмо.")
+    from .email_encoding import compatible_bytes, EmailEncodingError
+    try:
+        message_bytes = compatible_bytes(message_bytes)
+    except EmailEncodingError as error:
+        raise SMTPDeliveryError(str(error)) from None
     client = _connect(settings)
     polite_close = True
     try:
