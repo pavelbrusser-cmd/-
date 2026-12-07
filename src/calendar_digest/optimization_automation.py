@@ -220,8 +220,17 @@ def _deliver(journal, key, *, clock, test=False):
                 settings = PushoverSettings.from_environment()
                 _, _, message = render(report)
                 title = "Расчёт экономии недоступен" if mode == "incomplete" else "Рекомендации по графику"
-                send_notification(settings, title=notification_title("optimization", title, test=test),
-                                  message=message, url=forward_url, url_title=BUTTON if forward_url else None, before_send=checkpoint)
+                if report.get("notice_kind") == "trips":
+                    title = "Выезды — подготовка"
+                content = dict(title=notification_title("optimization", title, test=test),
+                               message=message, url=forward_url, url_title=BUTTON if forward_url else None)
+                if not test and report.get("notice_kind") == "trips":
+                    from .morning_push import send_notice
+                    send_notice(journal.directory, identity="notice:" + key, day=key.removeprefix("trips-"),
+                                settings=settings, clock=clock, before_send=checkpoint,
+                                transport=send_notification, **content)
+                else:
+                    send_notification(settings, **content, before_send=checkpoint)
         except (SMTPDeliveryUncertain, PushUncertain):
             journal.transition(key, channel, "uncertain")
         except (SMTPDeliveryError, PushError) as error:

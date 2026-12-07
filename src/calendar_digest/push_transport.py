@@ -104,7 +104,9 @@ def _encrypt_field(value: str, key: bytes) -> str:
 
 
 def _payload(settings: PushoverSettings, *, title: str, message: str, url: str | None,
-             url_title: str | None = None) -> bytes:
+             url_title: str | None = None, priority: int = 0) -> bytes:
+    if type(priority) is not int or priority not in (0, -1):
+        raise PushError("Некорректный приоритет уведомления.")
     _text(title, limit=250)
     _text(message, limit=1024, multiline=True)
     if url_title is not None:
@@ -125,7 +127,7 @@ def _payload(settings: PushoverSettings, *, title: str, message: str, url: str |
     key = bytes.fromhex(settings.encryption_key)
     try:
         values = {"token": settings.app_token, "user": settings.user_key, "device": settings.device,
-                  "encrypted": "1", "priority": "0", "title": _encrypt_field(title, key),
+                  "encrypted": "1", "priority": str(priority), "title": _encrypt_field(title, key),
                   "message": _encrypt_field(message, key)}
         if url is not None:
             values["url"] = _encrypt_field(url, key)
@@ -234,14 +236,14 @@ def probe_pushover(settings: PushoverSettings) -> dict:
 
 def send_notification(settings: PushoverSettings, *, title: str, message: str,
                       url: str | None = None, url_title: str | None = None,
-                      before_send: Callable[[], None]) -> dict:
+                      before_send: Callable[[], None], priority: int = 0) -> dict:
     """Send one encrypted notification after the caller's durable checkpoint.
 
     Pushover falls back to all devices when a supplied device becomes invalid.
     Validation reduces that risk but cannot eliminate a concurrent device change;
     settings must contain a personal User Key, never a delivery-group key.
     """
-    body = _payload(settings, title=title, message=message, url=url, url_title=url_title)
+    body = _payload(settings, title=title, message=message, url=url, url_title=url_title, priority=priority)
     connection = _connect()
     try:
         _validate_device(connection, settings)

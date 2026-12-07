@@ -99,9 +99,11 @@ class AutomaticPushTests(unittest.TestCase):
         source = self.enterContext(patch('calendar_digest.push_automation.collect_contact_birthdays',
                                         return_value=BirthdayCollection(contacts, 1)))
 
-        def accepted(settings, *, title, message, before_send):
+        def accepted(settings, *, title, message, before_send, **kwargs):
             before_send()
-            self.assertIn('День рождения', title)
+            self.assertIn('Утро · 09:00', title)
+            self.assertIn('День рождения', message)
+            self.assertEqual(kwargs['priority'], 0)
             self.assertIn('Private contact', message)
             return {'state': 'accepted', 'encrypted': True}
 

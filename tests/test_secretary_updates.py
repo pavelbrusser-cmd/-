@@ -207,8 +207,14 @@ class DeliveryTests(unittest.TestCase):
         def collect(*a,**kw):
             r=analyze([work(title="Выезд. Встреча",day=5)],now=self.now);r["collected_at"]=self.now.isoformat();return r
         self.collect.side_effect=collect
-        with patch.object(app,"submit_message",side_effect=lambda *a,before_data:before_data()) as mail,patch.object(app,"send_notification",side_effect=lambda *a,before_send,**kw:before_send()) as push:
-            self.cycle();self.assertEqual(mail.call_args.args[0].recipient,shared.CC);self.assertEqual(push.call_count,1)
+        def accepted(*args, before_send, **kwargs):
+            before_send()
+            return dict(state="accepted", encrypted=True)
+        with patch.object(app,"submit_message",side_effect=lambda *a,before_data:before_data()) as mail,patch.object(app,"send_notification",side_effect=accepted) as push:
+            result = self.cycle();self.assertEqual(mail.call_args.args[0].recipient,shared.CC);self.assertEqual(push.call_count,1)
+            self.assertEqual(result['deliveries']['push']['state'], 'accepted')
+            self.assertEqual(push.call_args.kwargs['priority'], 0)
+            self.cycle();self.assertEqual(push.call_count, 1)
         self.emails.assert_not_called()
 
     def test_manual_secretary_dispatch_requires_authenticated_caller_gate_and_dedupes(self):

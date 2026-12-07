@@ -122,14 +122,31 @@ def _refresh(store, *, clock):
     return counts
 
 
-def _send_due(store, settings, *, clock):
+def _send_due(store, settings, *, clock, directory=None):
     accepted = failed = uncertain = 0
     refresh_required = False
     if not delivery_allowed(_instant(clock())):
         return {"accepted": 0, "failed": 0, "uncertain": 0, "refresh_required": False}
     if not store.summary(_instant(clock()))["sync_fresh_for_delivery"]:
         return {"accepted": 0, "failed": 0, "uncertain": 0, "refresh_required": True}
+    from .morning_push import slot, deliver, in_window
+    day = _instant(clock()).astimezone(MOSCOW).date().isoformat()
+    if directory is not None and in_window(day, _instant(clock())):
+        from .runtime import optimization_enabled
+        morning = store.due_morning(_instant(clock()))
+        entries = []
+        for item in morning:
+            title, message = notification_text(item)
+            entries.append(dict(id="reminder:" + item["stable_id"], title=title, message=message))
+        results = deliver(directory, day=day, entries=entries, settings=settings, clock=clock,
+                          gate=lambda: store.summary(_instant(clock()))["sync_fresh_for_delivery"],
+                          allow=lambda identity: identity.startswith("reminder:") or optimization_enabled(),
+                          transport=send_notification)
+        counts = store.reconcile_morning(results, now=_instant(clock()))
+        accepted, failed, uncertain = counts["accepted"], counts["failed"], counts["uncertain"]
     for reminder in store.due(_instant(clock()), limit=MAX_BATCH):
+        if directory is not None and slot(reminder["notify_at"]) is not None:
+            continue  # The shared 09:00 outbox is the sole sender for this slot.
         title, message = notification_text(reminder)
         identifier = reminder["stable_id"]
         claimed = False
@@ -183,7 +200,7 @@ def _cycle(directory, *, dispatch, clock):
         if dispatch:
             store.activate(started)
         changes = _refresh(store, clock=clock)
-        outcome = _send_due(store, settings, clock=clock) if dispatch else {
+        outcome = _send_due(store, settings, clock=clock, directory=directory) if dispatch else {
             "accepted": 0, "failed": 0, "uncertain": 0, "refresh_required": False,
         }
         return {"mode": "automatic" if dispatch else "prepare", "sent": outcome["accepted"] > 0,
