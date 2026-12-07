@@ -1,4 +1,4 @@
-"""One outbound MIME format: UTF-8 text, quoted-printable bodies, Q headers.
+"""UTF-8/QP by default; approved bank messages use plain UTF-8/8bit.
 
 No global charset registry mutation: parallel push encryption and other mail
 builders retain their own policies. Binary attachment bytes are never decoded
@@ -105,6 +105,9 @@ def has_base64(message):
 
 
 def serialize_message(message):
+    from .bank_email import selected, serialize
+    if selected(message):
+        return serialize(message)
     try:
         raw = _convert(message).as_bytes(policy=POLICY)
         parsed = BytesParser(policy=default).parsebytes(raw)
@@ -117,9 +120,12 @@ def serialize_message(message):
         raise EmailEncodingError("Не удалось сформировать письмо без Base64.") from None
 
 
-def compatible_bytes(raw):
-    """Last SMTP boundary: convert queued legacy Base64; keep valid bytes stable."""
+def compatible_bytes(raw, *, recipient=None):
+    """Final SMTP boundary, including queued legacy email and envelope routing."""
     parsed = BytesParser(policy=default).parsebytes(raw)
+    from .bank_email import selected, serialize, is_plain_wire
+    if selected(parsed, recipient):
+        return raw if is_plain_wire(raw) else serialize(parsed)
     if has_base64(parsed) or not raw.isascii():
         return serialize_message(parsed)
     return raw

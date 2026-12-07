@@ -150,7 +150,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertFalse(has_base64(test_mime))
         for part in test_mime.walk():
             if not part.is_multipart():
-                self.assertEqual(part['Content-Transfer-Encoding'], 'quoted-printable')
+                self.assertEqual(part['Content-Transfer-Encoding'], '8bit')
                 self.assertEqual(part.get_content_charset(), 'utf-8')
         app.send_test(self.root, report_id=preview['report_id'],
                       acknowledge_preview=True, clock=lambda: self.now)
@@ -161,7 +161,9 @@ class DeliveryTests(unittest.TestCase):
         friday = BytesParser(policy=policy.default).parsebytes(self.emails.call_args_list[2].args[1])
         self.assertNotEqual(friday['Message-ID'], test_mime['Message-ID'])
         self.assertEqual(str(friday['Subject']), str(test_mime['Subject']))
-        for kind in ('plain', 'html'):
+        self.assertFalse(friday.is_multipart())
+        self.assertIsNone(friday.get_body(preferencelist=('html',)))
+        for kind in ('plain',):
             self.assertEqual(friday.get_body(preferencelist=(kind,)).get_content(),
                              test_mime.get_body(preferencelist=(kind,)).get_content())
 
