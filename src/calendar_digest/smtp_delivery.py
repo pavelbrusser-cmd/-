@@ -297,14 +297,20 @@ def submit_message(settings: MailSettings, message_bytes: bytes, *, before_data:
         raise SMTPDeliveryError("Для отправки требуется готовое MIME-письмо.")
     from .email_encoding import compatible_bytes, EmailEncodingError
     try:
-        message_bytes = compatible_bytes(message_bytes)
+        message_bytes = compatible_bytes(message_bytes, recipient=settings.recipient)
     except EmailEncodingError as error:
         raise SMTPDeliveryError(str(error)) from None
     client = _connect(settings)
     polite_close = True
     try:
         try:
-            code, _ = client.mail(settings.username)
+            from .bank_email import is_plain_wire
+            if is_plain_wire(message_bytes):
+                if not client.has_extn('8bitmime'):
+                    raise SMTPDeliveryError('Почтовый сервер не поддерживает согласованную передачу 8BITMIME.')
+                code, _ = client.mail(settings.username, options=['BODY=8BITMIME'])
+            else:
+                code, _ = client.mail(settings.username)
             if code != 250:
                 raise _response_error("Почтовый сервер не разрешил отправку от выбранного адреса.", code)
             code, _ = client.rcpt(settings.recipient)
