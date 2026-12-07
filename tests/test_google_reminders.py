@@ -171,9 +171,13 @@ class GoogleAutomaticReminderTests(unittest.TestCase):
     def sync(self, previous):
         return SyncResult(self.resources, 12, self.changed, len(self.resources) if self.changed else 0, 0)
 
-    def accept(self, settings, *, title, message, before_send):
+    def accept(self, settings, *, title, message, before_send, **kwargs):
         before_send()
-        self.assertTrue(title.startswith("🔵 Событие Google · "))
+        if "priority" in kwargs:
+            self.assertTrue(title.startswith("Утро · 09:00"))
+            self.assertIn("🔵 Событие Google · ", message)
+        else:
+            self.assertTrue(title.startswith("🔵 Событие Google · "))
         return {"state": "accepted", "encrypted": True}
 
     def run_cycle(self):
@@ -191,7 +195,8 @@ class GoogleAutomaticReminderTests(unittest.TestCase):
         planner.assert_called_once()
         self.assertEqual(morning["queue"]["policy_version"], "3")
         self.assertEqual(morning["accepted"], 1)
-        self.assertEqual(self.sender.call_args.kwargs["title"], "🔵 Событие Google · за 1 день")
+        self.assertIn("🔵 Событие Google · за 1 день", self.sender.call_args.kwargs["message"])
+        self.assertEqual(self.sender.call_args.kwargs["priority"], 0)
         self.assertEqual(self.run_cycle()["accepted"], 0)
         self.now = datetime(2026, 10, 15, 11, tzinfo=timezone.utc)
         hourly = self.run_cycle()

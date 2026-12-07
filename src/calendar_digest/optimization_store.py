@@ -25,8 +25,9 @@ def encoded(report):
 
 
 class Store:
-    def __init__(self, connection):
+    def __init__(self, connection, directory=None):
         self.db = connection
+        self.directory = directory
 
     def get(self, key):
         row = self.db.execute("SELECT payload, digest, frozen FROM reports WHERE report_key=?", (key,)).fetchone()
@@ -144,6 +145,6 @@ def store(directory: Path):
                   id TEXT PRIMARY KEY, report_key TEXT NOT NULL, digest TEXT NOT NULL, expires_at TEXT NOT NULL,
                   UNIQUE(report_key,digest));
             ''')
-            yield Store(connection)
+            yield Store(connection, Path(directory))
         finally:
             connection.close()

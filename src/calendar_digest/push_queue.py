@@ -475,6 +475,20 @@ class QueueStore:
             """, (stamp, stable_id, activation, stamp - OVERDUE_GRACE_SECONDS, stamp, stamp))
         return updated.rowcount == 1
 
+    def due_morning(self, now):
+        """All eligible items for exactly 09:00; do not truncate at MAX_BATCH."""
+        from datetime import time
+        stamp = _timestamp(now)
+        due = datetime.combine(now.astimezone(MOSCOW).date(), time(9), MOSCOW).timestamp()
+        activation = self._get("activated_at")
+        if activation is None or not max(activation, stamp - OVERDUE_GRACE_SECONDS) <= due <= stamp:
+            return []
+        rows = self.connection.execute(
+            "SELECT payload FROM reminders WHERE notify_at=? AND "
+            "(state='pending' OR (state='failed' AND retryable=1)) "
+            "AND (retry_at IS NULL OR retry_at<=?) ORDER BY stable_id", (due, stamp))
+        return [json.loads(row[0]) for row in rows]
+
     def complete(self, stable_id, state, *, now, retryable=False):
         stamp = _timestamp(now)
         if state not in {"accepted", "uncertain", "failed"}:
@@ -492,6 +506,24 @@ class QueueStore:
                  stamp, stable_id, *expected))
             if updated.rowcount != 1:
                 raise QueueError("Состояние push изменилось; повторная отправка остановлена.")
+
+    def reconcile_morning(self, results, *, now):
+        """Copy proven common-outbox receipts without claiming a second send.
+
+        Frozen parts may finish after the ordinary queue's 15-minute grace.
+        Only this shared outbox, never a new calendar plan, may acknowledge them.
+        """
+        counts = dict(accepted=0, failed=0, uncertain=0)
+        with self.connection:
+            for identity, state in results.items():
+                if not identity.startswith("reminder:") or state not in counts:
+                    continue
+                changed = self.connection.execute(
+                    "UPDATE reminders SET state=?,retryable=0,retry_at=NULL,updated_at=? "
+                    "WHERE stable_id=? AND state NOT IN ('accepted','uncertain') AND state!=?",
+                    (state, _timestamp(now), identity.removeprefix("reminder:"), state))
+                counts[state] += changed.rowcount
+        return counts
 
     def summary(self, now):
         stamp = _timestamp(now)
