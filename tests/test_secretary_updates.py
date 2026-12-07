@@ -138,6 +138,33 @@ class DeliveryTests(unittest.TestCase):
         self.cycle();self.assertEqual(self.emails.call_count,3);self.assertEqual(self.push.call_count,1)
         self.assertEqual(self.emails.call_args.args[0].recipient,shared.CC)
 
+    def test_weekly_test_uses_friday_format_without_consuming_friday_delivery(self):
+        from calendar_digest.email_encoding import has_base64
+        preview = app.preview(self.root, kind="weekly", clock=lambda: self.now)
+        self.emails.assert_not_called(); self.push.assert_not_called()
+        checked = app.send_test(self.root, report_id=preview['report_id'],
+                                acknowledge_preview=True, clock=lambda: self.now)
+        self.assertTrue(all(d['state'] == 'accepted' for d in checked['deliveries'].values()))
+        raw_test = self.emails.call_args_list[0].args[1]
+        test_mime = BytesParser(policy=policy.default).parsebytes(raw_test)
+        self.assertFalse(has_base64(test_mime))
+        for part in test_mime.walk():
+            if not part.is_multipart():
+                self.assertEqual(part['Content-Transfer-Encoding'], 'quoted-printable')
+                self.assertEqual(part.get_content_charset(), 'utf-8')
+        app.send_test(self.root, report_id=preview['report_id'],
+                      acknowledge_preview=True, clock=lambda: self.now)
+        self.assertEqual(self.emails.call_count, 2); self.assertEqual(self.push.call_count, 1)
+        scheduled = self.cycle()
+        self.assertNotEqual(scheduled['report_id'], checked['report_id'])
+        self.assertEqual(self.emails.call_count, 4); self.assertEqual(self.push.call_count, 2)
+        friday = BytesParser(policy=policy.default).parsebytes(self.emails.call_args_list[2].args[1])
+        self.assertNotEqual(friday['Message-ID'], test_mime['Message-ID'])
+        self.assertEqual(str(friday['Subject']), str(test_mime['Subject']))
+        for kind in ('plain', 'html'):
+            self.assertEqual(friday.get_body(preferencelist=(kind,)).get_content(),
+                             test_mime.get_body(preferencelist=(kind,)).get_content())
+
     def test_uncertain_main_never_replayed_copy_and_push_delivered(self):
         def send(account,body,*,before_data):
             before_data()

@@ -353,7 +353,11 @@ class MIMEMessageTests(unittest.TestCase):
         self.assertEqual([part.get_content_type() for part in message.iter_parts()], ["text/plain", "text/html"])
         self.assertEqual(message.get_body("html").get_content().replace("\r\n", "\n"), html)
         self.assertEqual(message["From"].addresses[0].addr_spec, SETTINGS.username)
-        self.assertEqual(message["From"].addresses[0].display_name, "Ваш календарь")
+        # Decode RFC 2047 directly: Python 3.12 HeaderRegistry inserts a
+        # spurious space between adjacent Q words in address display names.
+        from email.header import decode_header, make_header
+        self.assertEqual(str(make_header(decode_header(dict(message.raw_items())["From"]))),
+                         f"Ваш календарь <{SETTINGS.username}>")
         self.assertEqual(message["To"].addresses[0].addr_spec, SETTINGS.recipient)
         self.assertEqual(message["Date"].datetime, STAMP)
         self.assertEqual(str(message["Message-ID"]), "<stable-id@calendar-digest.local>")

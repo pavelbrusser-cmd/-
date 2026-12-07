@@ -5,6 +5,8 @@ Only the selected event is rendered; recipient lists and owner action links
 are deliberately absent from both MIME alternatives.
 """
 
+from .email_encoding import serialize_message
+
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from email.headerregistry import Address
@@ -114,7 +116,7 @@ def make_control_email_message(reminder: dict, settings: MailSettings, *, genera
         message["Message-ID"] = f"<control-email.{identifier}@{settings.username.rsplit('@', 1)[1].lower()}>"
         message.set_content("\n".join(plain) + "\n", charset="utf-8", cte="quoted-printable")
         message.add_alternative(html, subtype="html", charset="utf-8", cte="quoted-printable")
-        return message.as_bytes()
+        return serialize_message(message)
     except (KeyError, ValueError, TypeError, AttributeError):
         raise SMTPDeliveryError("Не удалось оформить письмо участнику; отправка не выполнялась.") from None
 

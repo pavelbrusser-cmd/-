@@ -1,6 +1,8 @@
 """Owner-initiated forwarding of the exact saved report through existing Yandex SMTP."""
 
 from base64 import urlsafe_b64encode
+from .email_encoding import serialize_message
+
 from dataclasses import replace
 from datetime import datetime, timedelta
 from email.headerregistry import Address
@@ -129,7 +131,7 @@ def forward(journal, token, *, clock, secret, expected_sender, recipient):
         journal.transition(key, channel, "submitting")
 
     try:
-        submit_message(account, message.as_bytes(), before_data=checkpoint)
+        submit_message(account, serialize_message(message), before_data=checkpoint)
     except SMTPDeliveryUncertain:
         journal.transition(key, channel, "uncertain")
     except SMTPDeliveryError as error:
