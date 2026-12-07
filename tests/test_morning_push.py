@@ -220,6 +220,39 @@ class MorningTests(unittest.TestCase):
             self.deliver([self.entry(1)])
         self.assertEqual(target.read_text(), "untouched")
 
+    def test_status_reports_uncertain_and_pending_without_event_text(self):
+        def crash(*args, before_send, **kwargs):
+            before_send()
+            raise RuntimeError("crash")
+        with self.assertRaises(RuntimeError):
+            self.deliver([self.entry(1, 700), self.entry(2, 700)], transport=crash)
+        result = morning.status(self.root)
+        self.assertEqual(result["batches"][0]["parts"]["uncertain"], 1)
+        self.assertEqual(result["batches"][0]["parts"]["pending"], 1)
+        self.assertNotIn("BEGIN", str(result))
+        self.assertNotIn("reminder:", str(result))
+
+    def test_status_on_missing_outbox_creates_nothing(self):
+        self.assertEqual(morning.status(self.root), {"batches": []})
+        self.assertFalse((self.root / "morning-push").exists())
+
+    def test_trip_does_not_drain_calendar_without_queue_freshness(self):
+        with morning.outbox(self.root) as db:
+            morning.enqueue(db, self.day, [self.entry(1)])
+        morning.send_notice(self.root, identity="notice:trips-" + self.day, day=self.day, settings=SETTINGS,
+                            clock=lambda: self.now, before_send=lambda: None, transport=self.accept,
+                            title="Выезды", message="Подготовка")
+        self.assertEqual(len(self.calls), 1)
+        self.assertNotIn("BEGIN", self.calls[0]["message"])
+        self.deliver()
+        self.assertEqual(self.calls[-1]["priority"], -1)
+
+    def test_freshness_gate_stops_submission_then_resumes_without_loss(self):
+        self.deliver([self.entry(1)], gate=lambda: False)
+        self.assertEqual(self.calls, [])
+        self.deliver()
+        self.assertEqual(len(self.calls), 1)
+
 
 class QueueIntegrationTests(unittest.TestCase):
     accept = MorningTests.accept
@@ -288,3 +321,9 @@ class QueueIntegrationTests(unittest.TestCase):
         result = app.run_push_cycle(self.root, clock=lambda: self.now)
         self.assertEqual(result["queue"]["counts"]["accepted"], 65)
         self.assertEqual(len(self.calls), count)
+
+    def test_more_than_one_thousand_morning_items_are_not_truncated(self):
+        self.resources = [cached(str(i), start="20261207T090000Z") for i in range(1001)]
+        result = app.run_push_cycle(self.root, clock=lambda: self.now)
+        self.assertEqual(result["accepted"], 1001)
+        self.assertEqual(sum(c["priority"] == 0 for c in self.calls), 1)

@@ -202,3 +202,20 @@ def send_notice(directory, *, identity, day, settings, clock, before_send, trans
     if state != "accepted":
         raise PushError("Утреннее уведомление ожидает доставки.", retryable=state == "pending")
     return dict(state="accepted", encrypted=True)
+
+
+def status(directory):
+    """Safe counters for recent packages, including unconfirmed/unfinished parts."""
+    from .calendar_operation_lock import CalendarBusy
+    if not (Path(directory) / "morning-push" / "outbox.sqlite3").exists():
+        return dict(batches=[])
+    try:
+        with outbox(directory) as db:
+            batches = []
+            for row in db.execute("SELECT day,audible_part FROM days ORDER BY day DESC LIMIT 7").fetchall():
+                counts = dict.fromkeys(("pending", "sending", "accepted", "failed", "uncertain"), 0)
+                counts.update(dict(db.execute("SELECT state,COUNT(*) FROM parts WHERE day=? GROUP BY state", (row[0],))))
+                batches.append(dict(day=row[0], sound_reserved=row[1] is not None, parts=counts))
+            return dict(batches=batches)
+    except CalendarBusy:
+        return dict(busy=True)

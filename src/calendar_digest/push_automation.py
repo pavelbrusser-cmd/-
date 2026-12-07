@@ -222,6 +222,7 @@ def run_push_cycle(directory: Path, *, clock=_now) -> dict:
 def automatic_push_status(directory: Path, *, now=None) -> dict:
     """Report queue and heartbeat without credentials, event text, or network."""
     from .push_scheduler import push_scheduler_status
+    from .morning_push import status as morning_status
 
     moment = _instant(now or _now())
     try:
@@ -232,4 +233,4 @@ def automatic_push_status(directory: Path, *, now=None) -> dict:
             raise
         queue = {"busy": True}
     return {"enabled": push_schedule_enabled(), **push_scheduler_status(directory, now=moment),
-            "queue": queue}
+            "queue": queue, "morning": morning_status(directory)}
