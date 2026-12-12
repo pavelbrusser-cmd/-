@@ -85,22 +85,41 @@ def operational_lines(report, kind):
 
 
 def render_notice(report, *, forward_url=None):
+    from .report_email_layout import render_email
     kind=report["notice_kind"]
     title="Выезды завтра — подготовка" if kind=="trips" else "Пятничные напоминания для проверки"
-    lines=[title, "Период с "+report["first_day"]+". Время московское."]
+    intro=[]
     if not report["statistics"]["sources_complete"]:
-        lines.append("Источники прочитаны не полностью; отсутствие записей не подтверждено.")
+        intro.append("Источники прочитаны не полностью; отсутствие записей не подтверждено.")
     groups=("trips",) if kind=="trips" else ("urgent","reminders")
+    sections=[]
+    number=0
     for group in groups:
-        lines += ["",*operational_lines(report, group)]
-    lines.append("Рабочие календарные записи. Календари не изменяются; брони и пропуска автоматически не проверяются.")
-    body="\n".join(lines)
-    html='<html lang="ru"><meta charset="utf-8"><body style="font:15px/1.5 Arial"><h1>'+escape(title)+'</h1>'+''.join('<p>'+escape(line)+'</p>' for line in lines[1:] if line)
-    if forward_url:
-        body+="\n\nОтправить по почте: "+forward_url
-        html+='<p><a href="'+escape(forward_url,quote=True)+'">Отправить по почте</a></p>'
-    html+='</body></html>'
+        blocks=[]
+        for item in report.get('operations',{}).get(group,[]):
+            number+=1
+            # Use the existing factual fields; never infer deadlines, readiness
+            # or an executor merely from the owner's calendar participation.
+            if group=='trips':
+                rows=['Адрес: '+item['location']+'.',
+                      'Действие: проверить бронь ресторана/переговорной, пропуск, адрес и контакт, транспорт и время дороги.',
+                      'Выполнение проверок не подтверждено.']
+            else:
+                rows=['Действие: проверить актуальность и необходимые действия.',
+                      'Ответственный: '+(', '.join(item['executors']) or 'не указан достоверно')+'.']
+            blocks.append((str(number)+'. '+item_line(item),rows))
+        heading={'urgent':'Проверить сегодня','reminders':'На следующие 7 дней','trips':'Выезды завтра'}[group]
+        sections.append((heading,blocks))
     items=[i for group in groups for i in report.get("operations",{}).get(group,[])]
+    if not items and report['statistics']['sources_complete']:
+        intro.append('Записей для проверки нет.')
+    first=datetime.fromisoformat(report['first_day']).date()
+    subtitle=(first.strftime('%d.%m') if kind=='trips' else first.strftime('%d.%m')+'–'+(first+timedelta(days=6)).strftime('%d.%m'))+' · МСК'
+    body,html=render_email('Выезды завтра — подготовка' if kind=='trips' else 'Пятничная проверка',
+        subtitle, summary=('К проверке: '+str(len(items))+(' · найденные записи' if not report['statistics']['sources_complete'] else '')) if items else None,
+        intro=intro, sections=sections,
+        footer=['Рабочие календарные записи. Календари не изменяются; брони и пропуска автоматически не проверяются.'],
+        forward_url=forward_url)
     footer=("Проверить бронь, пропуск, адрес и транспорт." if kind=="trips" else "Полный список — в почтовой версии; проверьте актуальность и необходимые действия.")
     if not report["statistics"]["sources_complete"]: footer+=" Источники неполны."
     prefix=title+f" · записей: {len(items)}\n"+"\n".join(item_line(i) for i in items[:3])

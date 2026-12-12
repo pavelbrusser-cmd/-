@@ -130,6 +130,9 @@ def details(report, *, external=False):
 
 def attach_details(message, report, *, external=False):
     if report.get('schema',0)<5 or report.get('notice_kind'): return
+    # Current reports show the relevant calculation beside each action. Keep
+    # details available to previews/web, but do not append duplicate mail text.
+    if report.get('schema',0)>=6: return
     _,html=details(report,external=external)
     if html:
         message.add_attachment(html.encode('utf-8'),maintype='text',subtype='html',filename='schedule-details.html')

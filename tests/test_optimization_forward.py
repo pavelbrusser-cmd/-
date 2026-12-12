@@ -84,7 +84,7 @@ class ForwardTests(unittest.TestCase):
         self.assertIn('type="email" name="recipient"', response.text)
         self.assertNotIn('name="recipient" value=', response.text)
         self.assertIn("Потенциал при принятии", response.text)
-        self.assertIn("Вложение: подробный расчёт", response.text)
+        self.assertIn("Подробный расчёт", response.text)
         self.assertIn("Важная встреча", response.text)
         self.assertIn("&lt;script&gt;", response.text)
         self.assertNotIn("<script>", response.text)

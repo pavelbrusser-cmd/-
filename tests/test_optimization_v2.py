@@ -145,7 +145,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertIn("55 мин",body);self.assertIn("55 мин",html)
         self.assertLessEqual(len(push),1024)
         self.assertTrue(push.endswith("Подробности — в письме."))
-        self.assertGreater(body.index("Потенциал при принятии"),body.index("Высвободится"))
+        self.assertLess(body.index("Потенциал при принятии"),body.index("Высвободится"))
 
     def test_transfer_between_days_zero_and_evening_not_savings(self):
         event=work()

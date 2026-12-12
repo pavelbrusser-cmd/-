@@ -30,7 +30,7 @@ TEMPLATE = '''<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="operation" value="forward"><input type="hidden" name="sender" value="{{ sender }}">
 <label>Кому <input type="email" name="recipient" placeholder="Введите email получателя" autocomplete="off" maxlength="254" required></label>
-<button type="submit">Отправить</button></form><pre>{{ body }}</pre>{% if attachment %}<details><summary>Вложение: подробный расчёт</summary><pre>{{ attachment }}</pre></details>{% endif %}{% endif %}
+<button type="submit">Отправить</button></form><pre>{{ body }}</pre>{% if attachment %}<details><summary>Подробный расчёт</summary><pre>{{ attachment }}</pre></details>{% endif %}{% endif %}
 </main></body></html>'''
 
 MESSAGES = {
