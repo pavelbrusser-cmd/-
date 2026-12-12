@@ -129,7 +129,7 @@ class PresentationTests(unittest.TestCase):
             self.assertNotIn(marker,body);self.assertNotIn(marker,html);self.assertNotIn(marker,push)
         self.assertIn("Статус проекта",push);self.assertIn("10:45",push);self.assertIn("15 мин",push)
         self.assertLessEqual(len(push),1024)
-        self.assertGreater(body.index("Потенциал при принятии"), body.index("Высвободится"))
+        self.assertLess(body.index("Потенциал при принятии"), body.index("Высвободится"))
         attachment,attachment_html=details(r)
         for metric in ("работа взамен", "дополнительная подготовка", "Реально высвобождается"):
             self.assertIn(metric,attachment);self.assertIn(metric,attachment_html)

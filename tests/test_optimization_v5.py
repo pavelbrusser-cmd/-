@@ -131,7 +131,7 @@ class ConciseDeliveryTests(unittest.TestCase):
         private=work('p',source_id='icloud',title='PRIVATE',analysis_categories=('personal',),start='15:00',end='16:00')
         return analyze([a,private],now=NOW)
 
-    def test_short_mail_and_complete_separate_attachment(self):
+    def test_short_mail_and_available_separate_calculation(self):
         r=self.report();body,html,push=render(r,forward_url='https://example.test/owner')
         self.assertEqual(r['schema'],6);self.assertLess(len(body.split()),250)
         self.assertIn('30 мин',push);self.assertLessEqual(len(push),1024)
@@ -139,7 +139,7 @@ class ConciseDeliveryTests(unittest.TestCase):
         self.assertIn('Потенциал при принятии',body);self.assertIn('Отправить по почте',html)
         self.assertEqual(len(r['statistics']['actions']),1)
 
-    def test_all_mail_paths_attach_same_report_and_redact_external(self):
+    def test_all_mail_paths_avoid_duplicate_details_and_redact_external(self):
         from calendar_digest.optimization_automation import _email
         from calendar_digest.smtp_delivery import MailSettings
         from calendar_digest.optimization_concise import attach_details
@@ -148,7 +148,7 @@ class ConciseDeliveryTests(unittest.TestCase):
         account=MailSettings(username='telegrampb@yandex.ru',password='test',recipient='brusser@mail.ru')
         raw=_email(r,'daily-test','digest',account,test=False,forward_url='https://example.test/owner')
         m=message_from_bytes(raw,policy=default);attachments=list(m.iter_attachments())
-        self.assertEqual(len(attachments),1);self.assertEqual(attachments[0].get_filename(),'schedule-details.html')
+        self.assertEqual(attachments,[])
         before=json.dumps(r,sort_keys=True)
         ext=EmailMessage();ext.set_content(render_working(r)[0]);attach_details(ext,r,external=True)
         for part in ext.walk():

@@ -1,7 +1,7 @@
 """Positive actions only; one summary, mobile cards and no zero-value appendix."""
 from datetime import date, timedelta
-from html import escape
 from .optimization_presentation_v4 import duration, action_change, interval
+from .report_email_layout import render_email
 
 
 def period(report):
@@ -13,7 +13,9 @@ def subject(report):
     p = report["publication"]
     if p["mode"] == "incomplete":
         return "График: расчёт экономии недоступен"
-    return "График " + period(report) + ": можно высвободить " + duration(p["plan"]["net_minutes"])
+    # The bank profile preserves the Russian subject in the body. Keep the
+    # total in the report itself, so that conversion does not repeat it.
+    return "Рекомендации по графику · " + report['first_day']
 
 
 def view(report, external=False):
@@ -37,45 +39,48 @@ def render_plan(report, *, forward_url=None, external=False):
         text = "Анализ неполный: недостаточно данных для обоснованного расчёта. Свободное время не подтверждено."
         return title+"\n"+text, _html(title, [], [text]), title+". "+text
     title = "График " + period(report) + " · МСК"
-    cards, lines = [], [title]
-    for a in actions:
-        name = plain(a["title"], 100)
-        change = action_change(a) + ". " + plain(a["reason"], 180)
-        benefit = "Высвободится " + duration(a["week_net_minutes"]) + "."
-        cards.append((name, change, benefit))
-        lines += [name, change, benefit]
+    cards = []
+    for number, a in enumerate(actions, 1):
+        name = str(number)+'. '+plain(a["title"])
+        rows = ['Действие: '+action_change(a)+'.',
+                'Основание: '+plain(a['reason']),
+                'Высвободится: '+duration(a['week_net_minutes'])+'.']
+        costs = []
+        if a['replacement_minutes'] > 0:
+            costs.append('работа взамен '+duration(a['replacement_minutes']))
+        if a['preparation_minutes'] > 0:
+            costs.append('подготовка '+duration(a['preparation_minutes']))
+        if costs:
+            rows.append('Уже учтено в эффекте: '+', '.join(costs)+'.')
+        if a['nominal_minutes'] != a['week_net_minutes']:
+            rows.append('Сокращение встречи: '+duration(a['nominal_minutes'])+'; выше указан чистый эффект с учётом затрат и занятости.')
+        cards.append((name, rows))
     tomorrow = s["days"][0]["net_minutes"]
     summary = "Потенциал при принятии этих предложений: "
     if tomorrow is not None and tomorrow > 0:
         summary += "завтра " + duration(tomorrow) + "; "
     summary += "за 7 дней " + duration(s["net_minutes"]) + "."
-    foot = [summary]
-    if tomorrow is not None and tomorrow > 0:
-        foot.append("Завтра входит в итог за 7 дней.")
+    days = [(None, [('Завтра · ' if d['date']==report['first_day'] else '')+
+                    date.fromisoformat(d['date']).strftime('%d.%m')+' — '+duration(d['net_minutes'])])
+            for d in s['days'] if d['net_minutes'] is not None and d['net_minutes'] > 0]
+    foot = []
     windows = [w for d in s["days"] for w in d["changed_windows"]]
     if windows:
         w = windows[0]
         foot.append("Новое/увеличенное рабочее окно: " + interval(w["start"],w["end"]) + ".")
     foot.append("Предложения требуют согласования; календари не изменяются.")
-    lines += foot
-    if forward_url:
-        lines.append("Отправить по почте: " + forward_url)
+    body, html = render_email('Оптимизация графика', period(report)+' · МСК',
+        summary='Потенциал при принятии предложений: за 7 дней '+duration(s['net_minutes'])+'.',
+        sections=[('Что изменить', cards), ('Когда высвободится время', days)],
+        footer=foot, forward_url=forward_url)
     first = actions[0]
     push = (title+". Предложений: "+str(len(actions))+".\nГлавное: "+plain(first["title"],65)+
             ". "+action_change(first)+".\n"+summary+" Подробности — в письме.")
-    return "\n".join(lines), _html(title, cards, foot, forward_url), push
+    return body, html, push
 
 
 def _html(title, cards, foot, forward_url=None):
-    result = ['<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><body style="font:16px/1.5 Arial;color:#252235"><main style="max-width:680px;margin:auto;padding:16px">',
-              '<h1>'+escape(title)+'</h1>']
-    for name, change, benefit in cards:
-        result.append('<section style="border-left:4px solid #653b92;padding:8px 14px;margin:18px 0;background:#f7f4fa"><h2 style="font-size:18px">'+escape(name)+
-                      '</h2><p>'+escape(change)+'</p><strong>'+escape(benefit)+'</strong></section>')
-    result += ['<p>'+escape(line)+'</p>' for line in foot]
-    if forward_url:
-        result.append('<p><a style="display:inline-block;background:#653b92;color:white;padding:12px" href="'+escape(forward_url,quote=True)+'">Отправить по почте</a> · поле «Кому» пустое</p>')
-    return ''.join(result)+'</main></body></html>'
+    return render_email(title, '', intro=foot, forward_url=forward_url)[1]
 
 
 def details(report, *, external=False):
